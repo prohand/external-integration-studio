@@ -103,3 +103,22 @@ test('an idea of your own, not in the tracker: empty form, launched like the oth
     await world.close();
   }
 });
+
+test('right before a launch, a tracker copy of more than a minute is read again', async () => {
+  const world = await startWorld();
+  try {
+    await world.call('PUT', 'settings', { claudeToken: 'sk-ant-oat01-x-0123456789abcdefABCDEF' });
+    assert.equal((await world.call('GET', 'dashboard')).status, 200); // tracker read and kept (15 min)
+    // Meanwhile, someone else took Oral-B (idea 28) and the tracker says it.
+    world.tracker.content['integrations-gladys.csv'] += 'Oral-B,bob,https://github.com/bob/gladys-oral-b,,En cours (dépôt GitHub),device,0.1.0,2026-12-01,2026-12-01,28 Oral-B,,\n';
+    // The copy is two minutes old: still valid for the dashboard, too old for a launch.
+    const kept = world.app.cache.peek('tracker');
+    world.app.cache.put('tracker', kept.value, Date.now() - 2 * 60_000);
+    const { status, body } = await world.call('POST', 'launches/quick', { ideaKey: 'idea:28' });
+    assert.equal(status, 409, JSON.stringify(body));
+    assert.match(body.error, /n’est plus libre/);
+    assert.equal(world.github.repos.has('alice/gladys-oral-b'), false, 'nothing created');
+  } finally {
+    await world.close();
+  }
+});

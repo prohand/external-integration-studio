@@ -192,6 +192,20 @@ export function installCore(app) {
     github,
   };
   const depsFor = (userId) => ({ ...checkDeps, github: ghFor(userId) });
+  // Right before (and while) launching: the tracker and the store read again when their
+  // copy is more than a minute old, not up to 15 (CACHE_TTL_MINUTES). The checks of a
+  // batch, the « Je prends » and the launch step share that one reading. A failed
+  // reading keeps the last copy (the cache serves it as « stale »).
+  const FRESH_MS = 60_000;
+  const freshBoard = async () => {
+    const result = await sources.tracker({ maxAgeMs: FRESH_MS });
+    return { result, board: buildBoard(result.value, db.read().reservations) };
+  };
+  const freshDepsFor = (userId) => ({
+    ...depsFor(userId),
+    board: async () => (await freshBoard()).board,
+    storeIndex: async () => (await sources.store({ maxAgeMs: FRESH_MS })).value,
+  });
 
   const buildContext = async (integ, addLine) => {
       const state = db.read();
@@ -215,7 +229,7 @@ export function installCore(app) {
         // The Claude token of whoever launched it.
         secrets: { ...state.secrets, claudeToken: claudeTokenFor(integ.launchedBy?.id) },
         repoSettings: loadRepoSettings(),
-        deps: depsFor(integ.launchedBy?.id),
+        deps: freshDepsFor(integ.launchedBy?.id),
         forumUser: forumUserOf(integ.launchedBy?.id),
         template: config.template,
         log: addLine,
@@ -271,5 +285,5 @@ export function installCore(app) {
     return { url: data.html_url, body };
   }
 
-  Object.assign(app, { HIDDEN_MAX, auth, board, cache, claudeSource, claudeTokenFor, dropSharedClaudeToken, instanceClaudeToken, dashboard, depsFor, forgetGithub, forumTopicId, forumTopicUrl, ghClients, ghFor, github, githubCache, githubSource, githubToken, githubTokenFor, monitor, ownerSettingFor, postClaudeMessage, publisher, realInteg, resolveOwner, router, runner, shortCache, sources, threads });
+  Object.assign(app, { HIDDEN_MAX, auth, board, freshBoard, freshDepsFor, cache, claudeSource, claudeTokenFor, dropSharedClaudeToken, instanceClaudeToken, dashboard, depsFor, forgetGithub, forumTopicId, forumTopicUrl, ghClients, ghFor, github, githubCache, githubSource, githubToken, githubTokenFor, monitor, ownerSettingFor, postClaudeMessage, publisher, realInteg, resolveOwner, router, runner, shortCache, sources, threads });
 }

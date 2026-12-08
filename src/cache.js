@@ -13,10 +13,12 @@ export class Cache {
   /**
    * Returns { value, fetchedAt, stale, error } for `key`, loading it with
    * `loader` when missing or expired.
+   * `maxAgeMs`: for this call only, a value older than this is loaded again (shorter
+   * than the TTL: a check right before a launch wants data of a minute, not of 15).
    */
-  async get(key, loader, { force = false } = {}) {
+  async get(key, loader, { force = false, maxAgeMs = Infinity } = {}) {
     const entry = this.entries.get(key);
-    const fresh = entry?.value !== undefined && this.now() - entry.fetchedAt < this.ttlMs;
+    const fresh = entry?.value !== undefined && this.now() - entry.fetchedAt < Math.min(this.ttlMs, maxAgeMs);
     if (fresh && !force) {
       return { value: entry.value, fetchedAt: entry.fetchedAt, stale: false, error: null };
     }
