@@ -737,7 +737,7 @@ Avec `DRY_RUN=true`, toutes les étapes du lancement se déroulent et sont journ
   
   Un statut inconnu est rangé dans « Existe » (avec un badge), pour ne jamais proposer de lancer quelque chose de douteux. Une idée « Libre » dont le nom correspond à une intégration déjà connue n'est pas proposée non plus.
 - Les colonnes des CSV sont repérées par leur **nom**, pas leur position. Si une colonne indispensable disparaît, l'appli affiche une erreur claire.
-- **Au moment du lancement**, le nom est revérifié (le tracker peut avoir 30 minutes de retard) : catalogue du store, forum, et GitHub.
+- **Au moment du lancement**, le nom est revérifié (le tracker peut avoir 30 minutes de retard) : catalogue du store, forum, et GitHub. Le tracker et le store sont alors relus s'ils datent de plus d'**une minute** (et non de 15, comme pour le tableau de bord) : lancement en un clic, vérification et création d'un lot, message « Je prends » et étape « nom » du lancement. Si la relecture échoue, la dernière copie est utilisée.
 
 ---
 

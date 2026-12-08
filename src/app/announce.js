@@ -14,7 +14,7 @@ import { msg } from '../i18n.js';
 
 /** @param {object} app - what the parts share (see ../app.js) */
 export function installAnnounce(app) {
-  const { BATCHES, auth, config, db, depsFor, forumOf, publisher } = app;
+  const { BATCHES, auth, config, db, freshDepsFor, forumOf, publisher } = app;
   // Defined by a part installed later: looked up when called.
   const postAnnouncement = (...args) => app.postAnnouncement(...args);
 
@@ -35,7 +35,7 @@ export function installAnnounce(app) {
     for (const f of fieldsList) {
       const report = await checkName(
         { displayName: f.displayName, repoName: f.repoName, owner: f.owner, ideaKey: f.ideaKey, forumUser: forumOf(who)?.username ?? '' },
-        depsFor(who.user.id),
+        freshDepsFor(who.user.id),
       );
       const taken = report.checks.filter((c) => c.ok === false);
       if (taken.length) problems.push(msg('{label} : {message}', { label: f.displayName, message: taken.map((c) => `${c.label} (${c.message})`).join(' ; ') }));

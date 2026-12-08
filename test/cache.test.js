@@ -55,3 +55,16 @@ test('clearing one key does not block the loads of the others', async () => {
   assert.equal((await cache.get('b', async () => `b${++calls}`)).value, 'b1', 'stored: not loaded again');
   await assert.rejects(() => cache.get('c', () => { throw new Error('at once'); }), /at once/);
 });
+
+test('maxAgeMs loads again a value younger than the TTL but older than asked', async () => {
+  let now = 0;
+  let calls = 0;
+  const cache = new Cache(15 * 60_000, () => now);
+  const loader = async () => ++calls;
+  await cache.get('k', loader);
+  now = 30_000;
+  assert.equal((await cache.get('k', loader, { maxAgeMs: 60_000 })).value, 1, 'younger than asked: kept');
+  now = 120_000;
+  assert.equal((await cache.get('k', loader)).value, 1, 'no maxAgeMs: the TTL decides');
+  assert.equal((await cache.get('k', loader, { maxAgeMs: 60_000 })).value, 2, 'older than asked: loaded again');
+});

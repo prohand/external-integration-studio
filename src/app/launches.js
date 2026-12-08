@@ -18,15 +18,16 @@ import { REAL_LAUNCH_READY, card } from './shared.js';
 
 /** @param {object} app - what the parts share (see ../app.js) */
 export function installLaunches(app) {
-  const { BATCHES, announceReserve, auth, board, checkBeforeAnnounce, checkReference, claudeSource, claudeTokenFor, config, db, depsFor, forumAuto, forumOf, forumTopicId, githubSource, githubTokenFor, hub, publisher, resolveOwner, router, runner, shortCache, willAnnounce } = app;
+  const { BATCHES, announceReserve, auth, board, freshBoard, freshDepsFor, checkBeforeAnnounce, checkReference, claudeSource, claudeTokenFor, config, db, depsFor, forumAuto, forumOf, forumTopicId, githubSource, githubTokenFor, hub, publisher, resolveOwner, router, runner, shortCache, willAnnounce } = app;
   // Defined by a part installed later: looked up when called.
   const claudeOptions = (...args) => app.claudeOptions(...args);
   // Language of the texts written on GitHub (Réglages): the automatic specification goes
   // into the tracking issue and CLAUDE.md.
   const githubLang = () => (db.read().settings?.githubLang === 'en' ? 'en' : 'fr');
 
-  async function findIdea(key) {
-    const { board: b } = await board();
+  // `fresh`: right before a launch, a tracker copy of a minute at most (see freshBoard).
+  async function findIdea(key, { fresh = false } = {}) {
+    const { board: b } = await (fresh ? freshBoard() : board());
     return Object.values(b.columns)
       .flat()
       .find((i) => i.key === key);
@@ -68,7 +69,7 @@ export function installLaunches(app) {
 
   // One click: everything filled from the tracker idea.
   router.post('/api/launches/quick', async ({ body, auth: who }) => {
-    const idea = await findIdea(String(body?.ideaKey ?? ''));
+    const idea = await findIdea(String(body?.ideaKey ?? ''), { fresh: true });
     if (!idea) throw new ApiError(404, msg('Idée introuvable dans le tracker.'));
     if (idea.bucket !== 'free') throw new ApiError(409, msg('« {name} » n’est plus libre ({status}).', { name: idea.name, status: idea.status }));
     return startLaunch(validateLaunch({ ...autofillFromIdea(idea, githubLang()), simulate: body?.simulate === true }), who);
@@ -292,13 +293,13 @@ export function installLaunches(app) {
     const owner = await resolveOwner(who.user.id);
     const results = [];
     for (const key of keys) {
-      const idea = await findIdea(key);
+      const idea = await findIdea(key, { fresh: true });
       if (!idea) {
         results.push({ key, name: key, conflicts: [{ text: msg('Idée introuvable dans le tracker') }], warnings: [] });
         continue;
       }
       const { displayName, repoName } = autofillFromIdea(idea);
-      const report = await checkName({ displayName, repoName, owner, ideaKey: key, forumUser: forumOf(who)?.username ?? '' }, depsFor(who.user.id));
+      const report = await checkName({ displayName, repoName, owner, ideaKey: key, forumUser: forumOf(who)?.username ?? '' }, freshDepsFor(who.user.id));
       const line = (c) => ({ text: msg('{label} : {message}', c), link: c.link });
       results.push({
         key,
@@ -342,7 +343,7 @@ export function installLaunches(app) {
     try {
       const repos = new Set();
       for (const key of keys) {
-        const idea = await findIdea(key);
+        const idea = await findIdea(key, { fresh: true });
         if (!idea) throw new ApiError(404, msg('Idée introuvable dans le tracker : {key}.', { key }));
         if (idea.bucket !== 'free') throw new ApiError(409, msg('« {name} » n’est plus libre ({status}).', { name: idea.name, status: idea.status }));
         const request = validateLaunch({ ...autofillFromIdea(idea, githubLang()), simulate, actions });
