@@ -61,6 +61,12 @@ test('no false alarm: the list of ideas, mentions, longer names, descriptions', 
   assert.deepEqual(takenBy('Températures', 'gladys-temperatures'), [], 'nested list = description');
   assert.equal(claimMatches('Philips Hue Sync Box', 'Philips Hue'), false);
   assert.equal(claimMatches('wemo', 'Belkin WeMo'), true);
+  // « Je prends Legrand Home + Control » is cut on « + »: « Control » alone takes nothing.
+  assert.deepEqual(claimNames('Legrand Home + Control'), ['Legrand Home', 'Control']);
+  assert.equal(claimMatches('Control', 'Rinnai Control-R'), false);
+  assert.equal(claimMatches('cloud', 'WD My Cloud'), false);
+  assert.equal(claimMatches('énergie', 'Romande Energie'), false);
+  assert.equal(claimMatches('Legrand Home', 'Legrand Home + Control'), true);
 });
 
 test('helpers: names of a claim, text of a post, topic link', () => {

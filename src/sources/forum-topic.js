@@ -9,7 +9,7 @@
 // -----------------------------------------------------------------------------
 
 import { fetchJson } from '../http.js';
-import { namesMatch } from '../names.js';
+import { distinctiveWords, namesMatch } from '../names.js';
 
 // A reply that reserves something.
 const CLAIM = new RegExp(
@@ -150,6 +150,9 @@ const tokens = (value) => wordKey(value).trim().split(' ').filter((w) => w && !N
 export function claimMatches(claimed, name) {
   if (namesMatch(claimed, name)) return true;
   const words = tokens(claimed);
+  // One generic word left alone by the split (« Control » of « Legrand Home + Control »)
+  // names nothing: it must not take « Rinnai Control-R ».
+  if (words.length === 1 && !distinctiveWords(claimed).length) return false;
   const target = new Set(tokens(name));
   return words.length > 0 && words.some((w) => w.length >= 3) && words.every((w) => target.has(w));
 }
