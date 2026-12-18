@@ -10,7 +10,8 @@
 //     in merge mode), then a new version is published;
 //   - merge: Dependabot's pull requests whose checks are all green are merged too,
 //     on every launched repository (published or not: an open pull request
-//     would also stop the publication).
+//     would also stop the publication). Never on a repository of another account
+//     imported « en collaboration »: its owner merges them.
 // Checked every 5 minutes.
 // -----------------------------------------------------------------------------
 
@@ -38,10 +39,12 @@ export class AutoPilot {
    * @param {() => 'merge' | 'publish' | 'off'} o.mode
    * @param {(integ) => boolean} o.eligible - launch finished, not publishing, not published
    * @param {(integ) => boolean} [o.featuresEligible] - published, « Demander à Claude » not yet released
+   * @param {(integ) => boolean | Promise<boolean>} [o.ownRepo] - the repository belongs to the target
+   *   account (not imported from another account): Dependabot's pull requests may be merged
    * @param {object} o.actions - { openPr(integ, snap), askClaude(integ, text, { on }), startPublication(integ),
    *   finishFeatures(integ), cleanBranches(integ) }
    */
-  constructor({ db, ghFor, mode, eligible, actions, onOutcome, featuresEligible = () => false, intervalMs = AUTOPILOT_POLL_MS, searchDelayMs = SEARCH_DELAY_MS }) {
+  constructor({ db, ghFor, mode, eligible, actions, onOutcome, featuresEligible = () => false, ownRepo = () => true, intervalMs = AUTOPILOT_POLL_MS, searchDelayMs = SEARCH_DELAY_MS }) {
     this.searchDelayMs = searchDelayMs;
     this.onOutcome = onOutcome; // (integ, outcome): after each check of an integration not published yet (alerts)
     this.db = db;
@@ -49,6 +52,7 @@ export class AutoPilot {
     this.mode = mode;
     this.eligible = eligible;
     this.featuresEligible = featuresEligible;
+    this.ownRepo = ownRepo;
     this.actions = actions;
     this.intervalMs = intervalMs;
     this.memo = new Map(); // id -> memory of devSnapshot / ensureBranchCi
@@ -77,10 +81,16 @@ export class AutoPilot {
       const list = this.db
         .read()
         .integrations.filter((integ) => !integ.simulate && integ.repoCreated && this.ghFor(integ).token && !this.ghFor(integ).lowQuota?.());
-      const dependabot = this.mode() === 'merge' ? await this.dependabotSearch(list) : new Map();
+      // Dependabot: only the repositories of the target account (another account's
+      // repository, imported « en collaboration », is left to its owner).
+      const own = new Set();
+      if (this.mode() === 'merge') {
+        for (const integ of list) if (await Promise.resolve(this.ownRepo(integ)).catch(() => false)) own.add(integ.id);
+      }
+      const dependabot = own.size ? await this.dependabotSearch(list.filter((integ) => own.has(integ.id))) : new Map();
       for (const integ of list) {
         try {
-          if (this.mode() === 'merge') {
+          if (this.mode() === 'merge' && own.has(integ.id)) {
             // Only the repositories where the search found a pull request of Dependabot
             // (every repository when the search failed).
             const found = dependabot.get(this.ghFor(integ));
