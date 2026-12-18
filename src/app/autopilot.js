@@ -46,6 +46,13 @@ export function installAutopilot(app) {
     },
     featuresEligible: (integ) =>
       Boolean(integ.release) && featuresPending(integ) && !runner.active.has(integ.id) && !publisher.active.has(integ.id),
+    // Launched here: always the target account's. Imported: only when it is under the
+    // target account (an account not known yet, without a call to GitHub: not merged).
+    ownRepo: async (integ) => {
+      if (!integ.imported) return true;
+      const owner = await app.resolveOwner(integ.launchedBy?.id, { known: true });
+      return Boolean(owner) && String(owner).toLowerCase() === String(integ.owner).toLowerCase();
+    },
   });
 
   // « Oublier » / « Retirer de la liste »: nothing is done on GitHub. A repository

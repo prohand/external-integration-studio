@@ -128,6 +128,33 @@ test('Dependabot: green pull requests merged, the others left alone; « publish 
   }
 });
 
+test('Dependabot: never merged on another account’s repository imported « en collaboration »', async () => {
+  const world = await startWorld();
+  try {
+    const integ = await launched(world);
+    await world.call('PUT', 'settings', { autoPublish: 'merge' });
+    const base = world.app.db.read().integrations.find((i) => i.id === integ.id);
+    const imported = { at: new Date().toISOString(), by: 'admin' };
+    world.github.addRepo('bob/gladys-shared', { 'README.md': '# shared\n' });
+    world.github.addRepo('alice/gladys-mine', { 'README.md': '# mine\n' });
+    const theirs = world.github.addPull('bob/gladys-shared', { title: 'Bump z', branch: 'dependabot/z', checks: ['success'] });
+    const mine = world.github.addPull('alice/gladys-mine', { title: 'Bump w', branch: 'dependabot/w', checks: ['success'] });
+    await world.app.db.update((s) => {
+      s.integrations.push({ ...base, id: 'shared', owner: 'bob', repoName: 'gladys-shared', imported, release: { version: '1.0.0', at: imported.at } });
+      s.integrations.push({ ...base, id: 'mine', repoName: 'gladys-mine', imported, release: { version: '1.0.0', at: imported.at } });
+    });
+
+    const pathsBefore = world.github.requests.length;
+    await world.app.autopilot.checkAll();
+    const read = world.github.requests.slice(pathsBefore).map((r) => r.path);
+    assert.equal(theirs.state, 'open', 'another account’s repository: left to its owner');
+    assert.ok(!read.some((p) => p.startsWith('/repos/bob/gladys-shared/pulls')), 'not even read');
+    assert.equal(mine.state, 'closed', 'imported, under the target account: merged');
+  } finally {
+    await world.close();
+  }
+});
+
 test('Claude stopped by the turn limit: resumed automatically (3 times at most), never merged unfinished', async () => {
   const world = await startWorld();
   try {
