@@ -5,7 +5,8 @@
 // -----------------------------------------------------------------------------
 
 import { isFromRepo } from '../github.js';
-import { msg } from '../i18n.js';
+import { inLang, msg } from '../i18n.js';
+import { log } from '../log.js';
 
 const CI_WORKFLOW = '.github/workflows/ci.yml';
 // A 404 (no claude.yml, branch deleted) is not asked again for 10 minutes.
@@ -22,6 +23,9 @@ const MAX_ACTIVITY = 60;
 // Requests sent to Claude by the automatic loops, at most: to fix a failed CI, to go on after a stop.
 export const MAX_FIX_REQUESTS = 3;
 export const MAX_RESUMES = 3;
+const MAX_CONFLICT_REQUESTS = 3;
+// Conflicts still there this long after the request, and no run of Claude seen: it will not come.
+const CONFLICT_WAIT_MS = 60 * 60_000;
 // claude.yml runs on every comment of the repository: without « @claude », its job is skipped
 // at once. These runs say nothing of Claude's work.
 const RUNS_PER_PAGE = 20;
@@ -373,6 +377,61 @@ export async function claudeStop(gh, integ, run, memo = {}) {
   if (!run || run.status !== 'completed' || run.conclusion === 'success') return null;
   const repo = `/repos/${integ.owner}/${integ.repoName}`;
   return stopOf(gh, repo, run, await jobsOf(gh, repo, run, memo), memo);
+}
+
+/**
+ * Can the pull request be merged: { conflict, known (false: GitHub has not computed it yet), sha (its head) }.
+ * Only in the answer of the pull request alone, not in the list.
+ */
+export async function mergeState(gh, integ, number) {
+  const pull = await gh.get(`/repos/${integ.owner}/${integ.repoName}/pulls/${number}`);
+  const known = typeof pull.mergeable === 'boolean';
+  return { known, conflict: known && (!pull.mergeable || pull.mergeable_state === 'dirty'), sha: pull.head?.sha ?? null };
+}
+
+/**
+ * Merges a pull request: null once merged, or its mergeState() when it is in conflict or being
+ * computed again (default branch or head moved meanwhile). Throws on any other refusal.
+ */
+export async function mergePull(gh, integ, number, body) {
+  try {
+    await gh.put(`/repos/${integ.owner}/${integ.repoName}/pulls/${number}/merge`, body);
+    return null;
+  } catch (err) {
+    if (![405, 409].includes(err.status)) throw err;
+    const state = await mergeState(gh, integ, number).catch(() => null);
+    if (state && (state.conflict || !state.known)) return state;
+    throw err; // protected branch, merge method refused…
+  }
+}
+
+/**
+ * Pull request of Claude in conflict: asks Claude to solve it, once per head commit and
+ * MAX_CONFLICT_REQUESTS times at most. Returns the outcome, 'conflict-asked' or 'conflict' (given
+ * up: needs a person), and in `memo` what to add to the memory of the loop.
+ * @param {object} o
+ * @param {object} o.memo - { conflictAskedFor, conflictAskedAt, conflictAsks } of the previous passes
+ * @param {object} [o.run] - Claude's last run (over)
+ * @param {(text: string) => Promise<any>} o.ask - posts on the pull request: on the issue, Claude would start a new branch
+ */
+export async function solveConflict(integ, { number, sha, memo, run, lang, ask }) {
+  const asks = memo.conflictAsks ?? 0;
+  if (memo.conflictAskedFor === sha) {
+    // Claude ran since and pushed nothing, or never ran.
+    const over = String(run?.created_at ?? '') > memo.conflictAskedAt || Date.now() - Date.parse(memo.conflictAskedAt) > CONFLICT_WAIT_MS;
+    return { outcome: over ? 'conflict' : 'conflict-asked', memo: {} };
+  }
+  if (asks >= MAX_CONFLICT_REQUESTS) return { outcome: 'conflict', memo: {} };
+  const at = new Date().toISOString();
+  await ask(
+    inLang(
+      lang,
+      'La pull request #{number} est en conflit avec la branche {base}. Fusionne {base} dans la branche de la pull request, règle les conflits en gardant le travail des deux côtés, relance npm test, npm run lint et npm run format:check, puis pousse sur la même branche.',
+      { number, base: integ.defaultBranch || 'main' },
+    ),
+  );
+  log.info(msg('{repo} : pull request #{number} en conflit, résolution demandée à Claude ({n}/{max})', { repo: `${integ.owner}/${integ.repoName}`, number, n: asks + 1, max: MAX_CONFLICT_REQUESTS }));
+  return { outcome: 'conflict-asked', memo: { conflictAskedFor: sha, conflictAskedAt: at, conflictAsks: asks + 1 } };
 }
 
 /** What the automatic loops do of a stop: 'resume', 'wait' (limit not over) or 'stopped' (needs a person). */

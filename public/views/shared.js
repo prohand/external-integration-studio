@@ -170,6 +170,26 @@ export function forumMismatch(text, items, chosen, original) {
   };
 }
 
+/** The orders of « Mes intégrations »; '' = most recent first. */
+export const MINE_SORTS = ['', 'name', 'status', 'release'];
+
+/**
+ * `list` in the order `sort`. `rankOf`: place of the status of an integration (the lowest
+ * first). Same place: most recent first. Never published: after the published ones.
+ */
+export function sortMine(list, sort, rankOf, lang) {
+  const text = (v) => String(v ?? '');
+  const newest = (a, b) => (text(a) < text(b) ? 1 : text(a) > text(b) ? -1 : 0); // ISO dates
+  const recent = (a, b) => newest(a.createdAt, b.createdAt);
+  const { compare } = new Intl.Collator(lang, { sensitivity: 'base', numeric: true });
+  const order = {
+    name: (a, b) => compare(text(a.displayName), text(b.displayName)) || recent(a, b),
+    status: (a, b) => rankOf(a) - rankOf(b) || recent(a, b),
+    release: (a, b) => Boolean(b.release) - Boolean(a.release) || newest(a.release?.at, b.release?.at) || recent(a, b),
+  }[sort] ?? recent;
+  return [...list].sort(order);
+}
+
 export function debounce(fn, ms) {
   let timer;
   return (...args) => {

@@ -295,6 +295,12 @@ export default {
   'Deux idées donnent le même dépôt ({repo}) : lancez-les séparément.': 'Two ideas give the same repository ({repo}): launch them separately.',
   'Ce lot n’est pas (ou plus) programmé.': 'This batch is not (or no longer) scheduled.',
   'Ce lot n’est plus programmé.': 'This batch is no longer scheduled.',
+  'Lot de lancements terminé': 'Batch of launches finished',
+  '{n} lancement réussi': '{n} launch succeeded',
+  '{n} lancements réussis': '{n} launches succeeded',
+  '{n} lancement en erreur : {names}': '{n} launch failed: {names}',
+  '{n} lancements en erreur : {names}': '{n} launches failed: {names}',
+  'Alerte de fin du lot {id} : {error}': 'Alert for the end of batch {id}: {error}',
 
   // --- publication and Claude options (src/app/publish.js) ---
   'les Actions peuvent maintenant ouvrir les pull requests de Claude': 'Actions can now open Claude’s pull requests',
@@ -307,6 +313,12 @@ export default {
   'Le lancement doit être terminé avant de publier (voir les étapes en erreur).': 'The launch must be finished before publishing (see the failed steps).',
   'Aucun jeton GitHub réglé (Mon compte de la personne qui a lancé, ou Réglages).': 'No GitHub token set (My account of the person who launched, or Settings).',
   'Mode simulation (DRY_RUN) : la publication est désactivée.': 'Simulation mode (DRY_RUN): publishing is turned off.',
+  'Reprise automatique après un redémarrage de l’appli': 'Resumed automatically after a restart of the app',
+  '{label} : la demande faite avant le redémarrage est introuvable sur GitHub. Cliquez sur « Relancer » pour la refaire.':
+    '{label}: the request made before the restart cannot be found on GitHub. Click “Retry” to make it again.',
+  'Publication de {repo} coupée {n} fois : « Relancer » pour continuer': 'Publishing of {repo} cut {n} times: “Retry” to go on',
+  'Publication de {repo} reprise après le redémarrage': 'Publishing of {repo} resumed after the restart',
+  'Publication {id} non reprise : {error}': 'Publishing {id} not resumed: {error}',
 
   // --- forum announcements (src/app/announce.js) ---
   'Nom déjà pris, rien n’a été lancé ni annoncé. {problems}': 'Name already taken, nothing was launched or announced. {problems}',

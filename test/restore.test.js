@@ -74,12 +74,45 @@ test('accounts on: a backup without any account is refused', async () => {
 test('command line: same quiet state, and the sessions of the backup stay closed', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ic-cli-'));
   try {
-    await writeBackup(dir, OLD());
+    const old = OLD();
+    const cut = { ...structuredClone(old.integrations[0]), id: 'publishing', publishSteps: { 'pub-ready': { status: 'done' }, 'pub-release': { status: 'running', startedAt: new Date().toISOString() } } };
+    old.integrations.push(cut);
+    await writeBackup(dir, old);
     await promisify(execFile)(process.execPath, [new URL('../src/cli.js', import.meta.url).pathname, 'restore', NAME], { env: { ...process.env, DATA_DIR: dir } });
     const state = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'));
     assert.deepEqual(state.sessions, []);
     assert.deepEqual(state.batches.map((b) => b.status), ['cancelled', 'done']);
+    // A publication running in the backup is not taken for one to resume at startup.
+    const steps = state.integrations.find((i) => i.id === 'publishing').publishSteps;
+    assert.deepEqual([steps['pub-ready'].status, steps['pub-release'].status], ['done', 'error']);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('download: the file as it is, for administrators, password asked again when the login is old', async () => {
+  const app = await startApp({ NO_PASSWORD: 'false', APP_USER: 'boss', APP_PASSWORD: 'correct horse battery' });
+  try {
+    await app.db.update((s) => { s.security = { requireMfa: false }; });
+    await writeBackup(app.config.dataDir, OLD());
+    const send = (path, body, cookie = '') => fetch(`${app.base}/api/${path}`, { method: 'POST', headers: { ...HEADERS, cookie }, body: JSON.stringify(body) });
+    const login = async (username, password) => (await send('auth/login', { username, password })).headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    const boss = await login('boss', 'correct horse battery');
+    const res = await send('backups/download', { name: NAME }, boss);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /state-2026-01-02\.json\.gz/);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), await readFile(join(app.config.dataDir, 'backups', NAME)));
+    assert.equal((await send('backups/download', { name: '../state.json' }, boss)).status, 400);
+
+    await app.db.update((s) => { for (const session of s.sessions) session.createdAt = new Date(Date.now() - 3600_000).toISOString(); });
+    const asked = await send('backups/download', { name: NAME }, boss);
+    assert.equal(asked.status, 403);
+    assert.equal((await asked.json()).details.needPassword, true);
+    assert.equal((await send('backups/download', { name: NAME, password: 'correct horse battery' }, boss)).status, 200);
+
+    const bob = await app.auth.createUser({ username: 'bob', password: 'another long passphrase', role: 'member' }, { temporary: false });
+    assert.equal((await send('backups/download', { name: NAME }, await login('bob', 'another long passphrase'))).status, 403, bob.role);
+  } finally {
+    await app.close();
   }
 });

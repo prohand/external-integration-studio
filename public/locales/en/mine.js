@@ -249,4 +249,12 @@ export default {
   '{name} : page d’état injoignable': '{name}: status page unreachable',
   '{name} : {details}. Cliquez pour voir la page d’état.': '{name}: {details}. Click to see the status page.',
   '{name} : tout fonctionne ({components}).': '{name}: all working ({components}).',
+
+  // Sort, queue
+  'Tri : plus récentes': 'Sort: most recent',
+  'Tri : nom': 'Sort: name',
+  'Tri : état': 'Sort: status',
+  'Tri : dernière sortie': 'Sort: last release',
+  'Trier la liste': 'Sort the list',
+  'Vider la file ({n})': 'Empty the queue ({n})',
 };

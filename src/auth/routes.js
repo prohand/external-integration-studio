@@ -23,7 +23,6 @@ import {
 } from './webauthn.js';
 
 const ISSUER = 'External Integration Studio';
-const FRESH_MS = 10 * 60_000; // "recent login": no password asked again
 const CHALLENGES_PER_IP = 5; // passkey login challenges kept per address
 const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[.*\])$/;
 
@@ -70,14 +69,7 @@ export function registerAuthRoutes(
     }
   }
 
-  /** Sensitive changes: password asked again, unless the login is recent. */
-  async function confirmIdentity({ auth: a, body, client }) {
-    if (Date.now() - Date.parse(a.session.createdAt) < FRESH_MS) return;
-    if (!body?.password) {
-      throw new ApiError(403, msg('Confirmez avec votre mot de passe.'), { needPassword: true });
-    }
-    await auth.requirePassword(a.user, body.password, client);
-  }
+  const confirmIdentity = (ctx) => auth.confirmIdentity(ctx);
 
   const me = (a) =>
     a

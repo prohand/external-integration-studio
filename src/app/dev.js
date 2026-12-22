@@ -10,9 +10,22 @@ import { ApiError } from '../web.js';
 
 /** @param {object} app - what the parts share (see ../app.js) */
 export function installDev(app) {
-  const { auth, config, db, ghFor, hub, monitor, postClaudeMessage, realInteg, router, runner } = app;
+  const { auth, config, db, ghFor, hub, monitor, postClaudeMessage, realInteg, resolveOwner, router, runner } = app;
   // Language of the texts written on GitHub (Réglages), read when the text is written.
   const githubLang = () => (db.state.settings?.githubLang === 'en' ? 'en' : 'fr');
+
+  /**
+   * Does the repository belong to the target account? Launched here: always. Imported: true when
+   * it is under that account, false under another one (nothing automatic there: its owner
+   * decides), null when the account is not known yet. No call to GitHub.
+   */
+  async function ownRepo(integ) {
+    if (!integ.imported) return true;
+    const owner = await resolveOwner(integ.launchedBy?.id, { known: true });
+    return owner ? String(owner).toLowerCase() === String(integ.owner).toLowerCase() : null;
+  }
+  // The page: no automatic end to choose there.
+  monitor.extra = async (integ) => ({ autoPublishBlocked: (await ownRepo(integ)) === false });
 
   // --- live development follow-up ---
   router.get('/api/launches/:id/dev', ({ params }) => monitor.latest(runner.find(params.id).id));
@@ -80,5 +93,5 @@ export function installDev(app) {
     return { url: data.html_url, number: data.number };
   }
 
-  Object.assign(app, { openClaudePr });
+  Object.assign(app, { openClaudePr, ownRepo });
 }

@@ -13,7 +13,7 @@ import { validateLaunch } from '../launch/validate.js';
 import { autofillFromIdea } from '../launch/autofill.js';
 import { appendToLastPost, createPost, isConsecutiveLimit } from '../sources/forum.js';
 import { ApiError } from '../web.js';
-import { msg } from '../i18n.js';
+import { msg, msgn } from '../i18n.js';
 import { REAL_LAUNCH_READY, card } from './shared.js';
 
 /** @param {object} app - what the parts share (see ../app.js) */
@@ -237,8 +237,40 @@ export function installLaunches(app) {
       await runner.start(integId);
     }
     // The « Je prends » was posted before the launches (see POST /api/batches).
-    await patchBatch(id, { status: 'done', finishedAt: new Date().toISOString() });
+    const ended = await db.update((s) => {
+      const batch = (s.batches ?? []).find((b) => b.id === id);
+      if (batch?.status !== 'running') return null;
+      return structuredClone(Object.assign(batch, { status: 'done', finishedAt: new Date().toISOString() }));
+    });
+    if (!ended) return;
     log.info(msg('Lot {id} terminé', { id }));
+    await alertBatchEnd(ended).catch((err) => log.warn(msg('Alerte de fin du lot {id} : {error}', { id, error: err.message })));
+  }
+
+  const NAMES_IN_ALERT = 5;
+
+  /** « Lot terminé », to the person who launched it (deleted or disabled: to the administrators). */
+  async function alertBatchEnd(batch) {
+    if (batch.simulate) return;
+    const launches = db.state.integrations.filter((i) => batch.ids.includes(i.id));
+    if (!launches.length) return; // all forgotten meanwhile
+    const failed = launches.filter((i) => !['done', 'warning'].includes(runner.summary(i).status));
+    const succeeded = launches.length - failed.length;
+    const names = failed.slice(0, NAMES_IN_ALERT).map((i) => i.displayName).join(', ') + (failed.length > NAMES_IN_ALERT ? '…' : '');
+    const person = batch.launchedBy?.id ?? launches.find((i) => i.launchedBy?.id)?.launchedBy.id;
+    const known = !config.noPassword && person && auth.findUser(person)?.disabled === false;
+    await app.alerts.notify(
+      `batch:${batch.id}`,
+      {
+        title: msg('Lot de lancements terminé'),
+        message: [
+          msgn(succeeded, '{n} lancement réussi', '{n} lancements réussis'),
+          ...(failed.length ? [msgn(failed.length, '{n} lancement en erreur : {names}', '{n} lancements en erreur : {names}', { names })] : []),
+        ].join('\n'),
+        page: `#/lot/${batch.id}`,
+      },
+      { to: known ? [person] : undefined },
+    );
   }
 
   // --- batches planned for later (« Démarrer à ») -----------------------------------------

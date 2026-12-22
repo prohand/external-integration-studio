@@ -86,7 +86,7 @@ export function installAnnounce(app) {
   }
   // --- updates asked in batch: announced together once every one of them is out (or given up) ---
   const UPDATE_BATCH_MAX_WAIT_MS = 3 * 24 * 3600_000;
-  const GIVEN_UP = ['claude-stopped', 'publish-error', 'not-asked'];
+  const GIVEN_UP = ['claude-stopped', 'publish-error', 'not-asked', 'conflict'];
 
   function updateMemberSettled(m, batch) {
     if (m.release?.at && m.release.at > batch.at) return true; // new version out

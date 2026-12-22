@@ -8,7 +8,7 @@
 import { isFromRepo } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { FEATURE_SECTIONS } from '../launch/texts.js';
-import { MAX_FIX_REQUESTS, MAX_RESUMES, MISS_MS, afterStop, claudeRunsOf, claudeStop, pullsPath } from './dev.js';
+import { MAX_FIX_REQUESTS, MAX_RESUMES, MISS_MS, afterStop, claudeRunsOf, claudeStop, mergePull, mergeState, pullsPath, solveConflict } from './dev.js';
 
 export const MANIFEST = 'gladys-assistant-integration.json';
 
@@ -180,6 +180,8 @@ export const FINISH_TEXT = {
   'ci-running': msg('CI en cours.'),
   'fix-asked': msg('CI en échec : correction demandée à Claude.'),
   'ci-failed': msg('CI en échec : déjà signalé à Claude, voyez la pull request.'),
+  'conflict-asked': msg('Pull request en conflit : résolution demandée à Claude.'),
+  conflict: msg('Pull request encore en conflit après les demandes à Claude : à régler à la main.'),
   'wait-merge': msg('CI verte : en attente de votre fusion de la pull request.'),
   merged: msg('CI verte : pull request fusionnée, publication lancée.'),
   publish: msg('Pull request fusionnée : publication de la nouvelle version lancée.'),
@@ -266,6 +268,20 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
   if (work.pr.draft) return done('pr-draft');
   const pr = (Array.isArray(pulls) ? pulls : []).find((p) => p.number === work.pr.number);
   const sha = pr?.head?.sha;
+  // Before the CI: GitHub does not run it on a pull request in conflict.
+  const state = await mergeState(gh, integ, work.pr.number);
+  const conflict = async (s) => {
+    const { outcome, memo: asked } = await solveConflict(integ, {
+      number: work.pr.number,
+      sha: s.sha,
+      memo,
+      run,
+      lang,
+      ask: (text) => actions.askClaude(integ, text, { on: work.pr.number }),
+    });
+    return done(outcome, asked);
+  };
+  if (state.conflict) return conflict(state);
   const ciRuns = sha ? ((await gh.get(`${repo}/actions/runs?head_sha=${sha}&per_page=20`)).workflow_runs ?? []) : [];
   // « action_required » (pull request opened with GITHUB_TOKEN): it never runs by itself, started below.
   const ci = ciRuns.find((r) => String(r.path ?? '').startsWith('.github/workflows/ci.yml') && r.conclusion !== 'action_required');
@@ -287,11 +303,13 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
     return done('fix-asked', { fixAskedFor: sha, fixAsks: asks + 1 });
   }
   if (!merge) return done('wait-merge');
-  await gh.put(`${repo}/pulls/${work.pr.number}/merge`, {
+  if (!state.known) return done('ci-running'); // GitHub is still computing whether it can be merged: next pass
+  const refused = await mergePull(gh, integ, work.pr.number, {
     merge_method: 'squash',
     commit_title: `${pr?.title ?? 'Claude'} (#${work.pr.number})`,
     sha, // the commit whose CI is green: refused by GitHub when another one came since
   });
+  if (refused) return refused.conflict ? conflict(refused) : done('ci-running');
   await actions.startPublication(integ);
   await actions.cleanBranches?.(integ);
   return done('merged', { publishedFor: work.pr.number });

@@ -31,4 +31,10 @@ export default {
   Fermer: 'Close',
   Confirmer: 'Confirm',
   Annuler: 'Cancel',
+
+  // Unsaved changes
+  'Quitter cette page ? Les modifications non enregistrées seront perdues.': 'Leave this page? The unsaved changes will be lost.',
+  Quitter: 'Leave',
+  Rester: 'Stay',
+  'Modifications non enregistrées': 'Unsaved changes',
 };

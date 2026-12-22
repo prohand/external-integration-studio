@@ -347,4 +347,22 @@ export default {
   'Langue des journaux et des alertes': 'Language of the logs and alerts',
   'Journaux du serveur (docker compose logs) et alertes envoyées hors de l’appli. Les notifications sur les appareils suivent la langue de chaque appareil.':
     'Server logs (docker compose logs) and alerts sent outside the app. Notifications on devices follow the language of each device.',
+
+  // Download of a backup, own end of development
+  Télécharger: 'Download',
+  'Télécharger la sauvegarde du {date}': 'Download the backup of {date}',
+  'Restaurer la sauvegarde du {date}': 'Restore the backup of {date}',
+  'Un fichier téléchargé contient les jetons et les comptes de l’appli :': 'A downloaded file holds the tokens and the accounts of the app:',
+  'gardez-le dans un endroit sûr, ne l’envoyez à personne. Le mot de passe est redemandé si votre connexion n’est pas récente.':
+    'keep it in a safe place, send it to nobody. The password is asked again when your login is not recent.',
+  'Une intégration peut avoir son propre choix : page Suivi, onglet Développement.': 'An integration can have its own choice: Follow-up page, Development tab.',
+
+  // Draft of the launch form
+  'Brouillon repris.': 'Draft restored.',
+  'Ce que vous aviez saisi le {date} est de nouveau là : gardé {n} jour dans ce navigateur, jusqu’au lancement.':
+    'What you had typed on {date} is back: kept {n} day in this browser, until the launch.',
+  'Ce que vous aviez saisi le {date} est de nouveau là : gardé {n} jours dans ce navigateur, jusqu’au lancement.':
+    'What you had typed on {date} is back: kept {n} days in this browser, until the launch.',
+  'Repartir de zéro ? Ce que vous avez saisi dans ce formulaire est effacé.': 'Start from scratch? What you typed in this form is erased.',
+  'Repartir de zéro': 'Start from scratch',
 };

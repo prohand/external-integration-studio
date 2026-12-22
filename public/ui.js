@@ -20,8 +20,17 @@ export const isLoggedOut = () => document.body.classList.contains('logged-out');
 // never draws over the current one.
 let navCount = 0;
 export const navId = () => navCount;
+let unsaved = null; // of the page shown: () => true while leaving it would lose what was typed
+/** The page shown says when it holds something not saved (null: nothing to say). */
+export const guardLeave = (fn) => { unsaved = fn; };
+export const hasUnsaved = () => Boolean(unsaved?.());
+/** Before leaving the page: true at once when nothing would be lost, else asked. */
+export const leaveOk = async () => !hasUnsaved()
+  || ask(t('Quitter cette page ? Les modifications non enregistrées seront perdues.'), { ok: t('Quitter'), cancel: t('Rester'), danger: true, title: t('Modifications non enregistrées') });
+
 let headingWanted = false; // a new page: its title gets the focus once drawn
 export function newNav() {
+  unsaved = null; // the page that had something unsaved is left
   navCount += 1;
   headingWanted = true;
   return navCount;
@@ -62,8 +71,9 @@ export function extLink(href, label) {
   return h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label);
 }
 
-export async function api(path, { method = 'GET', body } = {}) {
-  const request = {
+/** The answer of the server, whatever it holds; an error (as api() throws it) when it refuses. */
+async function request(path, { method = 'GET', body } = {}) {
+  const init = {
     method,
     headers: {
       accept: 'application/json',
@@ -73,22 +83,38 @@ export async function api(path, { method = 'GET', body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   };
   // No answer at all (no `status` on the error): said in the language of the page, not of the browser.
-  const response = await fetch(`api/${path}`, request).catch(() => {
+  const response = await fetch(`api/${path}`, init).catch(() => {
     throw new Error(t('Serveur injoignable : vérifiez la connexion, puis réessayez.'));
   });
+  if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
   const loggedOut = response.status === 401 && data.details?.login;
   if (loggedOut) onLoggedOut();
-  if (!response.ok) {
-    // The message of the server, in the language of the page; `raw`: as written (French).
-    const error = new Error(data.error ? ts(data.error) : t('Erreur {status}', { status: response.status }));
-    error.raw = data.error ?? '';
-    error.details = data.details;
-    error.status = response.status;
-    if (loggedOut) error.loggedOut = true; // the login page is shown: nothing more to draw
-    throw error;
-  }
-  return data;
+  // The message of the server, in the language of the page; `raw`: as written (French).
+  const error = new Error(data.error ? ts(data.error) : t('Erreur {status}', { status: response.status }));
+  error.raw = data.error ?? '';
+  error.details = data.details;
+  error.status = response.status;
+  if (loggedOut) error.loggedOut = true; // the login page is shown: nothing more to draw
+  throw error;
+}
+
+export async function api(path, options) {
+  return (await request(path, options)).json().catch(() => ({}));
+}
+
+/** A file made by the server, saved by the browser under `name`. */
+export async function downloadFile(path, name, options) {
+  const blob = await (await request(path, options)).blob().catch(() => {
+    throw new Error(t('Serveur injoignable : vérifiez la connexion, puis réessayez.'));
+  });
+  const url = URL.createObjectURL(blob);
+  const link = h('a', { download: name, hidden: true });
+  link.href = url; // h() only takes http(s) links
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000); // the browser may still be reading it
 }
 
 export function formatDate(iso) {

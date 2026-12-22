@@ -43,6 +43,7 @@ const MAX_SESSIONS_PER_USER = 20;
 // Failures of one account (password or second factor) before it waits for the window to end.
 const USER_MAX_FAILURES = 20;
 // Past the global limit of failures, logins wait their turn, one per second.
+const FRESH_MS = 10 * 60_000; // "recent login": no password asked again
 const BUSY_DELAY_MS = 1000;
 const BUSY_PER_ADDRESS = 3;
 const AUDIT_MAX = 500;
@@ -377,6 +378,13 @@ export class AuthService {
     });
     await this.revokeSessions(id);
     this.audit(msg('Double authentification réinitialisée'), { actor: actor.username, target: user.username, ip: client?.ip });
+  }
+
+  /** Sensitive actions: password asked again, unless the login is recent (or the accounts are off). */
+  async confirmIdentity({ auth: a, body, client }) {
+    if (this.disabled || Date.now() - Date.parse(a.session.createdAt) < FRESH_MS) return;
+    if (!body?.password) throw new ApiError(403, msg('Confirmez avec votre mot de passe.'), { needPassword: true });
+    await this.requirePassword(a.user, body.password, client);
   }
 
   async requirePassword(user, password, client) {

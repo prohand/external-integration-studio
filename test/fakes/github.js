@@ -729,11 +729,21 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
     if ((m = /^\/commits\/([^/]+)\/check-runs$/.exec(rest)) && method === 'GET') {
       return { body: { check_runs: repo.checkRuns?.[m[1]] ?? [] } };
     }
+    if ((m = /^\/pulls\/(\d+)$/.exec(rest)) && method === 'GET') {
+      const pr = repo.pulls.find((p) => p.number === Number(m[1]));
+      if (!pr) return { status: 404, body: { message: 'Not Found' } };
+      // `mergeable: null` on a pull request: not computed yet.
+      const mergeable = pr.mergeable === undefined ? !pr.conflict : pr.mergeable;
+      return { body: { ...pr, mergeable, mergeable_state: mergeable === null ? 'unknown' : mergeable ? 'clean' : 'dirty' } };
+    }
     if ((m = /^\/pulls\/(\d+)\/merge$/.exec(rest)) && method === 'PUT') {
       const pr = repo.pulls.find((p) => p.number === Number(m[1]));
       if (!pr || pr.state !== 'open') return { status: 405, body: { message: 'Pull Request is not mergeable' } };
       if (body.sha && body.sha !== pr.head.sha) return { status: 409, body: { message: 'Head branch was modified. Review and try the merge again.' } };
-      if (pr.conflict) return { status: 405, body: { message: 'Pull Request is not mergeable' } };
+      if (pr.conflict) {
+        pr.mergeable = false; // computed again
+        return { status: 405, body: { message: 'Pull Request is not mergeable' } };
+      }
       pr.state = 'closed';
       pr.merged_at = now();
       fake.commitTo(full, pr.base?.ref ?? repo.default_branch, pr.files ?? { [`merged-${pr.number}.txt`]: 'x\n' }, body.commit_title ?? pr.title);

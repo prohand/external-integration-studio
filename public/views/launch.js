@@ -2,12 +2,13 @@
 // Launch form of one idea, or of an idea of your own (no tracker key: empty form).
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, field, h, loading, navId, pageHead, setView } from '../ui.js';
-import { authDisabled } from '../auth.js';
+import { api, ask, errorBox, field, formatDate, h, loading, navId, newNav, pageHead, setView } from '../ui.js';
+import { authDisabled, currentUser } from '../auth.js';
+import { applyDraft, DRAFT_DAYS, draftKey, dropDraft, readDraft, saveDraft } from './drafts.js';
 import { categoryLabel, debounce, defaultRepoName, renderChecks, state } from './shared.js';
 import { SPEC_TEMPLATES } from './spec-templates.js';
 import { closeStream } from './dev.js';
-import { t, tParts, ts } from '../i18n.js';
+import { t, tn, tParts, ts } from '../i18n.js';
 
 // --- launch form ---------------------------------------------------------------------
 
@@ -31,7 +32,7 @@ export async function showLaunch(key) {
   }
   if (nav !== navId()) return; // another page opened meanwhile
   const s = state.status;
-  const form = {
+  let form = {
     displayName: prefill.displayName,
     repoName: prefill.repoName,
     repoEdited: false,
@@ -44,6 +45,20 @@ export async function showLaunch(key) {
     simulate: s.dryRun || !s.realLaunch,
   };
   if (!s.claudeTokenSet) form.actions.claude = false;
+
+  // Draft: written at each change, forgotten when the form is as it was given or launched.
+  const simulateLocked = s.dryRun || !s.realLaunch;
+  const storeKey = draftKey(currentUser()?.username, key);
+  const snapshot = () => ({ ...form, categories: [...form.categories] });
+  const given = JSON.stringify(snapshot());
+  let launched = false;
+  const keep = () => {
+    if (launched) return;
+    if (JSON.stringify(snapshot()) === given) dropDraft(storeKey);
+    else saveDraft(storeKey, snapshot());
+  };
+  const draft = readDraft(storeKey);
+  if (draft) form = applyDraft(form, draft.form, { categories: s.categories.map((c) => c.key), simulateLocked, claudeReady: s.claudeTokenSet });
 
   const errors = {};
   const errorEl = (name) => {
@@ -207,6 +222,7 @@ export async function showLaunch(key) {
             descInputs[lang].counter.update();
           }
         }
+        keep();
       },
     },
     t('Copier l’anglais dans les champs vides'),
@@ -263,7 +279,6 @@ export async function showLaunch(key) {
     }),
   );
 
-  const simulateLocked = s.dryRun || !s.realLaunch;
   const simulate = h(
     'label',
     { class: 'check-line' },
@@ -323,6 +338,8 @@ export async function showLaunch(key) {
           autoFilled: ['fr', 'de', 'es'].some((l) => form.description[l] === prefill.description[l]),
         },
       });
+      launched = true;
+      dropDraft(storeKey);
       state.dashboard = null; // reservations may have changed
       location.hash = `#/suivi/${launch.id}`;
     } catch (err) {
@@ -343,7 +360,7 @@ export async function showLaunch(key) {
   }, form.spec);
   const advanced = h(
     'details',
-    { class: 'advanced', open: ownIdea },
+    { class: 'advanced', open: ownIdea || Boolean(draft) },
     h('summary', {}, t('Avancé : descriptions, catégories, mots-clés, cahier des charges, options')),
     h(
       'fieldset',
@@ -389,6 +406,7 @@ export async function showLaunch(key) {
             if (form.spec.trim() && !(await ask(t('Remplacer le cahier des charges déjà écrit par ce modèle ?'), { ok: t('Remplacer') }))) return;
             form.spec = model.text;
             specArea.value = model.text;
+            keep();
             specArea.focus();
           },
         }, h('option', { value: '' }, t('Choisir un modèle…')), SPEC_TEMPLATES.map((m) => h('option', { value: m.key }, m.label))),
@@ -434,9 +452,25 @@ export async function showLaunch(key) {
         ? t('Une idée hors du tracker : remplissez le nom, les descriptions, les catégories et le cahier des charges. Le nom est vérifié comme pour une idée du tracker (store, forum, GitHub).')
         : prefill.idea?.description || null,
     }),
+    draft
+      ? h('div', { class: 'alert alert-info draft-note', role: 'status' },
+          h('span', {}, h('strong', {}, `${t('Brouillon repris.')} `),
+            tn(DRAFT_DAYS, 'Ce que vous aviez saisi le {date} est de nouveau là : gardé {n} jour dans ce navigateur, jusqu’au lancement.', 'Ce que vous aviez saisi le {date} est de nouveau là : gardé {n} jours dans ce navigateur, jusqu’au lancement.', { date: formatDate(draft.at) })),
+          h('button', {
+            class: 'button small',
+            type: 'button',
+            onclick: async () => {
+              if (!(await ask(t('Repartir de zéro ? Ce que vous avez saisi dans ce formulaire est effacé.'), { ok: t('Repartir de zéro'), danger: true }))) return;
+              launched = true; // nothing written again by this form
+              dropDraft(storeKey);
+              newNav();
+              showLaunch(key);
+            },
+          }, t('Repartir de zéro')))
+      : null,
     h(
       'form',
-      { class: 'launch-form', onsubmit: onSubmit, novalidate: true },
+      { class: 'launch-form', onsubmit: onSubmit, oninput: keep, onchange: keep, novalidate: true },
       h(
         'fieldset',
         {},

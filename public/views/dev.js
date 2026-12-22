@@ -3,7 +3,8 @@
 // follow screen and the entry point of the page (showFollow).
 // -----------------------------------------------------------------------------
 
-import { api, emptyState, errorBox, extLink, formatDate, h, hold, keepFocus, keyed, loading, navId, notify, notifyError, release, setView } from '../ui.js';
+import { api, emptyState, errorBox, extLink, field, formatDate, h, hold, keepFocus, keyed, loading, navId, notify, notifyError, release, setView } from '../ui.js';
+import { currentUser } from '../auth.js';
 import { fmtTime } from './shared.js';
 import { serviceProblem } from './services.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
@@ -187,12 +188,14 @@ const AUTOPILOT_TEXT = {
   'ci-running': t('CI en cours : la pull request sera fusionnée dès qu’elle sera verte.'),
   'fix-asked': t('CI en échec : correction demandée à Claude.'),
   'ci-failed': t('CI en échec, corrections déjà demandées à Claude : à vous de voir. Rien n’est fusionné.'),
+  'conflict-asked': t('Pull request en conflit avec la branche principale : Claude s’en occupe.'),
+  conflict: t('Pull request toujours en conflit après les demandes à Claude : à régler à la main. Rien n’est fusionné.'),
   merged: t('CI verte : pull request fusionnée, publication lancée.'),
   publish: t('Pull request fusionnée : publication lancée.'),
   'already-published': t('Publication déjà lancée pour cette pull request.'),
   'wait-merge': t('En attente de votre fusion de la pull request (mode « publication dès la fusion »).'),
   nothing: t('Rien à faire pour l’instant : pas encore de branche ni de pull request de Claude.'),
-  off: t('Fin du développement manuelle (Réglages).'),
+  off: t('Fin du développement à la main : rien n’est fusionné ni publié tout seul.'),
 };
 
 const REQUEST_NAMES = {
@@ -221,12 +224,55 @@ function featuresRequestLine(integ) {
       : integ.release
         ? t('en attente de Claude. « Terminer » dans « Mes intégrations » ouvre sa pull request, fusionne et publie.')
         : t('en attente de Claude.');
-  return h('p', { class: `alert ${last?.outcome === 'error' || last?.outcome === 'claude-stopped' ? 'alert-warn' : 'alert-info'} small` },
+  return h('p', { class: `alert ${['error', 'claude-stopped', 'conflict'].includes(last?.outcome) ? 'alert-warn' : 'alert-info'} small` },
     h('strong', {}, `${what
       ? t('Demande à Claude du {date} ({what}) :', { date: formatDate(request.at), what })
       : t('Demande à Claude du {date} :', { date: formatDate(request.at) })} `),
     state,
     request.url ? h('span', {}, ' ', extLink(request.url, t('voir le message'))) : null);
+}
+
+const END_MODES = { merge: t('Tout automatique'), publish: t('Publier une fois fusionnée'), off: t('À la main') };
+
+/** « Fin du développement » of this integration: its own choice, or the one of Réglages. Made once per integration. */
+function endModeField(integ) {
+  if (!integ || integ.simulate || !integ.repoCreated) return null;
+  // Imported: whose account it is comes with the first reading of GitHub.
+  if (integ.imported && !follow.dev && !follow.devError) return null;
+  if (follow.dev?.autoPublishBlocked) {
+    return h('p', { class: 'alert alert-info small' }, h('strong', {}, `${t('Fin du développement :')} `),
+      t('dépôt d’un autre compte, rien n’y est automatique. L’appli ne fusionne et ne publie rien toute seule.'));
+  }
+  if (follow.endMode?.dataset.id !== integ.id) {
+    const shared = h('option', { value: '' }, t('Comme dans Réglages'));
+    const select = h('select', {
+      disabled: currentUser()?.role === 'viewer',
+      onchange: async () => {
+        const mode = select.value || null;
+        select.disabled = true;
+        try {
+          const done = await api(`launches/${integ.id}/auto-publish`, { method: 'PUT', body: { mode } });
+          if (follow.integ?.id === integ.id) follow.integ.autoPublish = done.autoPublish;
+          notify(t('Fin du développement enregistrée.'), { title: integ.displayName, tone: 'ok' });
+        } catch (err) {
+          notifyError(err.message);
+        }
+        select.disabled = false;
+        if (follow.integ?.id === integ.id) endModeField(follow.integ); // the choice of the server, refused or not
+        if (document.activeElement === document.body) select.focus({ preventScroll: true });
+      },
+    }, shared, Object.entries(END_MODES).map(([value, label]) => h('option', { value }, label)));
+    api('settings').then((s) => {
+      if (END_MODES[s.autoPublish]) shared.textContent = t('Comme dans Réglages ({mode})', { mode: END_MODES[s.autoPublish] });
+    }).catch(() => {});
+    follow.endMode = h('div', { class: 'end-mode', 'data-id': integ.id },
+      field(t('Fin du développement de cette intégration'), select, {
+        hint: t('Tout automatique : fusion quand la CI est verte, puis publication. Publier une fois fusionnée : vous fusionnez, l’appli publie. À la main : rien n’est fait tout seul.'),
+      }));
+  }
+  const select = follow.endMode.querySelector('select');
+  if (!select.disabled || currentUser()?.role === 'viewer') select.value = integ.autoPublish ?? '';
+  return follow.endMode;
 }
 
 function autopilotLine(last) {
@@ -241,7 +287,7 @@ export function renderDev() {
   const el = follow.devEl;
   const snap = follow.dev;
   if (!snap) {
-    el.replaceChildren(follow.devError ? errorBox(ts(follow.devError)) : loading(t('Lecture de GitHub…')));
+    el.replaceChildren(endModeField(follow.integ) ?? '', follow.devError ? errorBox(ts(follow.devError)) : loading(t('Lecture de GitHub…')));
     return el;
   }
   if (snap.simulated) {
@@ -419,6 +465,7 @@ export function renderDev() {
   // The message box is moved, not rebuilt: a message being typed keeps its focus and caret.
   keepFocus(() => el.replaceChildren(
     ...alerts,
+    endModeField(follow.integ) ?? '',
     autopilotLine(follow.integ?.autopilot?.last),
     featuresRequestLine(follow.integ),
     ...(follow.devError ? [h('p', { class: 'alert alert-warn' }, t('GitHub n’a pas répondu : {error}', { error: ts(follow.devError) }))] : []),

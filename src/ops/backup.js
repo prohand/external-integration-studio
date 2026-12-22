@@ -63,6 +63,12 @@ export function settleRestored(state, now = new Date().toISOString()) {
   for (const integ of state.integrations) {
     delete integ.featuresQueued;
     if (integ.featuresFinish) delete integ.featuresFinish.follow;
+    // Not taken for a publication cut by a restart, which goes on by itself at startup.
+    for (const step of Object.values(integ.publishSteps ?? {})) {
+      if (step.status !== 'running') continue;
+      step.status = 'error';
+      step.message = msg('Interrompue par un redémarrage de l’appli : relancez-la.');
+    }
   }
   return state;
 }
@@ -95,6 +101,16 @@ export class Backups {
       out.push({ name, kind, day: (NAME.exec(name) ?? SAFETY.exec(name))[1], size: info.size, at: new Date(info.mtimeMs).toISOString() });
     }
     return out.sort((a, b) => b.at.localeCompare(a.at) || b.name.localeCompare(a.name));
+  }
+
+  /** The file of the backup `name`, as it is on disk (compressed): to keep it elsewhere. */
+  async file(name) {
+    if (!NAME.test(String(name)) && !SAFETY.test(String(name))) throw new Error(msg('Nom de sauvegarde inconnu.'));
+    try {
+      return await readFile(join(this.dir, name));
+    } catch (err) {
+      throw new Error(err.code === 'ENOENT' ? msg('Sauvegarde {name} introuvable.', { name }) : msg('Sauvegarde {name} illisible ({error}).', { name, error: err.message }));
+    }
   }
 
   /** The state kept in the backup `name`. Throws (in French) when it is not a backup of the app. */

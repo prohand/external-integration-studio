@@ -5,9 +5,9 @@
 
 import { api, ask, errorBox, extLink, formatDate, h, hold, icon, isLoggedOut, keepFocus, keyed, loading, navId, notify, notifyError, pageHead, release, setView } from '../ui.js';
 import { authDisabled } from '../auth.js';
-import { forumMismatch, OVERALL_LABELS, readPref, state, statusBadge, writePref } from './shared.js';
+import { forumMismatch, MINE_SORTS, OVERALL_LABELS, readPref, state, statusBadge, writePref } from './shared.js';
 import { closeStream } from './dev.js';
-import { canAskFeatures, canFinish, claudeRepos, claudeStopped, claudeTarget, finishMany, mine, mineMatches, renderMineList, runBatch, toComplete, TYPE_LABELS_PLURAL } from './mine-list.js';
+import { canAskFeatures, canFinish, claudeRepos, claudeStopped, claudeTarget, finishMany, mine, mineMatches, renderMineList, runBatch, toComplete, TYPE_LABELS_PLURAL, unqueue } from './mine-list.js';
 import { closeImport, showImport } from './import.js';
 import { branchesReading, branchesSummary, branchesToSort, deleteBranches, deletionProgress, followDeletion, loadBranches, renderBranches, safeBranches } from './branches.js';
 import { onServices, serviceProblem } from './services.js';
@@ -176,6 +176,16 @@ export async function showMine() {
     h('option', { value: 'own', selected: mine.scope === 'own' }, t('Les miens')),
     h('option', { value: 'shared', selected: mine.scope === 'shared' }, t('En collaboration')),
   );
+  const SORT_LABELS = { '': t('Tri : plus récentes'), name: t('Tri : nom'), status: t('Tri : état'), release: t('Tri : dernière sortie') };
+  const sortSelect = h(
+    'select',
+    {
+      id: 'mine-sort',
+      'aria-label': t('Trier la liste'),
+      onchange: (e) => { mine.sort = e.target.value; writePref('mineSort', mine.sort); refilter(); },
+    },
+    MINE_SORTS.map((key) => h('option', { value: key, selected: mine.sort === key }, SORT_LABELS[key])),
+  );
   mine.todo = {};
   const why = h(
     'ul',
@@ -214,7 +224,7 @@ export async function showMine() {
     mine.list.length
       ? h('div', { class: 'mine-filters' },
           h('div', { class: 'seg', id: 'mine-tabs', role: 'group', 'aria-label': t('Filtrer par état') }),
-          h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect))
+          h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect, sortSelect))
       : null,
     h('div', { id: 'mine-list' }),
   );
@@ -225,6 +235,7 @@ export async function showMine() {
   loadInvitations();
   loadBranches();
   loadActions();
+  api('settings').then((s) => { mine.endMode = s.autoPublish; updateTodo(); }).catch(() => {}); // said on the requests
   followDeletion(); // a deletion of branches still running: its progress again
 }
 
@@ -489,6 +500,7 @@ function drawTodo() {
   const requests = requestsOf(list);
   const activeRequests = requests.filter((r) => r.stage.key !== 'done');
   const doneRequests = unseenDone(requests);
+  const queuedList = list.filter((i) => !i.simulate && i.featuresQueued);
   // Requests in progress (queued, Claude at work, pull request, publication) or stopped are
   // followed on their own lines: not « à compléter » again, never asked twice.
   const followed = new Set(requests.filter((r) => !['done', 'error'].includes(r.stage.key)).map((r) => r.integ.id));
@@ -593,7 +605,8 @@ function drawTodo() {
       ? line(requests.some((r) => ['stopped', 'error'].includes(r.stage.key)) ? 'error' : 'info',
           tn(activeRequests.length, '{n} demande à Claude en cours', '{n} demandes à Claude en cours'),
           requestsSummary(requests),
-          detailButton('requests', t('Suivre')))
+          detailButton('requests', t('Suivre')),
+          queuedList.length ? keyed('todo-unqueue', button(t('Vider la file ({n})', { n: queuedList.length }), (e) => unqueue(queuedList, e.currentTarget))) : null)
       : null),
     // All finished (published): not a thing to do, a last green line until « Vu ».
     ranked(7, !activeRequests.length && doneRequests.length

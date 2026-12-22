@@ -56,10 +56,10 @@ export async function showBatch(id) {
     title: t('Relit le lot (lancements, publications, message du forum)'),
     onclick: () => { if (reading) return; clearTimeout(batchTimer); tick(); },
   }, icon('refresh'), t('Actualiser'));
-  const head = pageHead({ back: { href: '#/mes-integrations', label: t('Mes intégrations') }, title: t('Lot de lancements'), actions: [refresh] });
+  const head = () => pageHead({ back: { href: '#/mes-integrations', label: t('Mes intégrations') }, title: t('Lot de lancements'), actions: [refresh] });
   // A reading failed (server restarting, network): the page stays, read again a bit later.
   const notice = h('p', { class: 'alert alert-warn small', role: 'status', hidden: true });
-  setView(head, notice, loading());
+  setView(head(), notice, loading());
   const labels = { waiting: t('En attente'), gone: t('Oubliée'), ...OVERALL_LABELS };
   const settled = (batch) => ['done', 'cancelled'].includes(batch.status);
   // A planned batch: « Lancer maintenant » or « Annuler » while it waits for its time.
@@ -151,7 +151,7 @@ export async function showBatch(id) {
       // Server or network out of reach: tried again. A refusal (lot not found…): said, no more reading.
       if (err.status && err.status < 500 && err.status !== 429) {
         drawn = '';
-        setView(head, errorBox(err.message));
+        setView(head(), errorBox(err.message)); // built again: « Actualiser » stays in it
         return;
       }
       notice.textContent = t('Lecture du lot impossible ({reason}) : nouvel essai dans quelques secondes…', { reason: err.status ? err.message : t('serveur injoignable') });

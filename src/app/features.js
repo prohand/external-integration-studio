@@ -335,6 +335,8 @@ export function installFeatures(app) {
         target.featuresRequest = request;
         delete target.featuresQueued;
         delete target.featuresQueueError;
+        // What was seen of the previous request (« publiée »…) is not said of this one.
+        if (target.featuresFinish) delete target.featuresFinish.last;
       }
     });
     featuresCache.clear(`features:${integ.id}`);
@@ -377,6 +379,30 @@ export function installFeatures(app) {
     await featuresLoop.queue();
     const state = db.read().integrations.filter((i) => ids.includes(i.id));
     return { queued: state.filter((i) => i.featuresQueued).length, sent: state.filter((i) => !i.featuresQueued && !i.featuresQueueError).length };
+  });
+
+  // Requests taken out of the queue before they are sent (the one being sent is left).
+  router.post('/api/features/queue/remove', async ({ body }) => {
+    const chosen = Array.isArray(body?.ids) ? body.ids.map(String) : [];
+    if (!chosen.length) throw new ApiError(400, msg('Aucune intégration choisie.'));
+    const ids = chosen.filter((id) => !asking.has(id));
+    for (const id of ids) asking.add(id); // the queue does not send them meanwhile
+    try {
+      const removed = await db.update((s) => {
+        const out = s.integrations.filter((i) => i.featuresQueued && ids.includes(i.id));
+        for (const integ of out) {
+          delete integ.featuresQueued;
+          // Out of its group of updates: the forum message of the others does not wait for it.
+          const batch = (s.updateBatches ?? []).find((b) => b.id === integ.updateBatchId && !b.done);
+          if (batch) batch.ids = batch.ids.filter((id) => id !== integ.id);
+          delete integ.updateBatchId;
+        }
+        return out.length;
+      });
+      return { removed };
+    } finally {
+      for (const id of ids) asking.delete(id);
+    }
   });
 
   /** Is Claude busy for this subscription: a request sent recently whose run is not over. */

@@ -40,8 +40,9 @@ await app.dropSharedClaudeToken(); // accounts on: no Claude token shared betwee
 await app.claudeSetup.cleanup(); // leftovers of a token generation stopped by a restart
 await app.claudeCheck.cleanup(); // same for a token test
 await app.runner.recover();
-await app.publisher.recover();
+const cutPublications = await app.publisher.recover();
 await app.resumeBatches(); // batches stopped by a restart go on
+await app.resumePublications(cutPublications); // publications too, from the step cut
 app.threads.start(); // watch mode « Issues et pull requests »
 app.autopilot.start(); // automatic merge and publication (Réglages)
 app.featuresLoop.start(); // « Demander à Claude » queue and « Terminer » follow-up

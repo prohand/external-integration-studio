@@ -12,7 +12,7 @@ import { MAX_SUBSCRIPTIONS, Push, cleanSubscription } from '../ops/push.js';
 import { claudeTokenEnd, expiryText, expiryView } from '../ops/token-expiry.js';
 import { tokenFingerprint } from '../github-cache.js';
 import { log, registerSecret, setLogLang } from '../log.js';
-import { ApiError } from '../web.js';
+import { ApiError, send } from '../web.js';
 import { langOf, msg } from '../i18n.js';
 import { MAX_FIX_REQUESTS } from '../live/autopilot.js';
 import { DEFAULT_SETTINGS } from '../settings.js';
@@ -60,6 +60,21 @@ export function installOps(app) {
   router.get(
     '/api/backups',
     async () => ({ keep: config.backupKeep, items: await backups.details() }),
+    { role: 'admin' },
+  );
+
+  // « Télécharger »: the file holds every token and account, so the password is asked again.
+  router.post(
+    '/api/backups/download',
+    async ({ req, res, body, auth: who, client }) => {
+      await auth.confirmIdentity({ auth: who, body, client });
+      const name = String(body?.name ?? '');
+      const content = await backups.file(name).catch((err) => {
+        throw new ApiError(400, err.message);
+      });
+      await auth.audit(msg('Sauvegarde téléchargée ({name})', { name }), { actor: who.user.username, ip: client.ip });
+      send(req, res, 200, content, { 'content-type': 'application/gzip', 'content-disposition': `attachment; filename="${name}"` });
+    },
     { role: 'admin' },
   );
 
@@ -119,6 +134,7 @@ export function installOps(app) {
     'claude-stopped': msg('Claude s’est arrêté sur une erreur. Ouvrez la page de suivi (« Relancer Claude »).'),
     'claude-limit': msg('Limite d’abonnement Claude atteinte : Claude reprendra quand elle sera passée.'),
     'ci-failed': msg('La CI échoue encore après {n} demandes de correction à Claude : à regarder à la main.', { n: MAX_FIX_REQUESTS }),
+    conflict: msg('La pull request de Claude est encore en conflit après {n} demandes : à régler à la main.', { n: MAX_FIX_REQUESTS }),
     'publish-error': msg('La publication de la nouvelle version a échoué. Ouvrez la page de suivi.'),
   };
   async function alertOutcome(integ, outcome) {

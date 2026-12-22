@@ -184,7 +184,7 @@ L'appli utilise un jeton **fine-grained** (plus sûr qu'un jeton classique : les
    | Secrets | Read and write | enregistrer le secret `CLAUDE_CODE_OAUTH_TOKEN` |
    | Issues | Read and write | issue de suivi, étiquettes, messages à Claude |
    | Actions | Read and write | lancer la release, la CI, suivre les exécutions |
-   | Pull requests | Read and write | ouvrir la pull request de Claude et, en « tout automatique », fusionner les pull requests à CI verte (Claude, Dependabot) |
+   | Pull requests | Read and write | ouvrir la pull request de Claude et, en « tout automatique », fusionner les pull requests à CI verte (Claude, Dependabot) sur vos propres dépôts |
    | Metadata | Read-only | obligatoire (coché d'office) |
 
 8. **Account permissions** :
@@ -429,7 +429,7 @@ Bon à savoir :
 La page **Mes intégrations** montre :
 
 - des **compteurs cliquables** (en développement, publiées, en erreur, sans déclencheurs ou widgets) qui filtrent la liste ;
-- une **recherche** (nom, dépôt, personne) et un filtre par état ;
+- une **recherche** (nom, dépôt, personne), un filtre par état et un **tri** (plus récentes, nom, état, dernière sortie), retenu dans ce navigateur ;
 - pour chaque dépôt, ce que contient son manifeste : **déclencheurs** (`scene_triggers`), **actions de scène** (`scene_actions`), **widgets** (`widgets`), textes traduits en **allemand et espagnol**, `transports` (local / cloud) et `countries`. Les exemples du modèle ne comptent pas. Si Claude a une pull request ouverte, c'est son manifeste qui est lu ;
 - les liens **Suivi** et **Dépôt**.
 - un bouton **Retirer** sur chaque ligne (un doublon, un dépôt à ne plus suivre ici) : l'intégration quitte la liste, **rien n'est changé sur GitHub**. L'appli ne la suit plus (Claude, publication, issues et PR). Le dépôt reste proposé par **Importer**, mais **décoché** et marqué « Retiré » : il ne revient pas par erreur avec « Tout importer ». Le cocher et l'importer le reprend ;
@@ -467,7 +467,7 @@ Avant la version 0.13, les règles données à Claude lui faisaient retirer les 
 
 Le jeton envoyé est le vôtre (**Mon compte** ; **Réglages** quand les comptes sont désactivés). La file « une demande à la fois par abonnement » suit ensuite ce jeton. Les deux actions sont notées dans le journal d'audit ; à la limite de GitHub, le reste n'est pas tenté.
 
-**Suivre les demandes** : dans **À faire**, « N demandes à Claude » résume où elles en sont (en file, envoyées, en PR / CI, à fusionner, à regarder, publiées) ; **Suivre** ouvre la liste : chaque demande avec son étape, sa place dans la file (« 2ᵉ sur 3 » : une demande à la fois par abonnement Claude), la date d'envoi, le lien du message, et **Relancer Claude** quand il s'est arrêté. Les problèmes en premier ; les demandes publiées restent 3 jours dans la liste. Quand toutes sont terminées, la ligne de **À faire** passe en vert (« 5 demandes à Claude terminées ») et disparaît avec **Vu** (retenu dans ce navigateur). La liste se met à jour toute seule toutes les 30 secondes, sans appel GitHub (c'est ce que la file et la fin automatique ont déjà vu).
+**Suivre les demandes** : dans **À faire**, « N demandes à Claude » résume où elles en sont (en file, envoyées, en PR / CI, à fusionner, à regarder, publiées) ; **Suivre** ouvre la liste : chaque demande avec son étape, sa place dans la file (« 2ᵉ sur 3 » : une demande à la fois par abonnement Claude), la date d'envoi, le lien du message, et **Relancer Claude** quand il s'est arrêté. **Retirer de la file** enlève une demande pas encore envoyée ; **Vider la file** (dans **À faire**) les enlève toutes. Les problèmes en premier ; les demandes publiées restent 3 jours dans la liste. Quand toutes sont terminées, la ligne de **À faire** passe en vert (« 5 demandes à Claude terminées ») et disparaît avec **Vu** (retenu dans ce navigateur). La liste se met à jour toute seule toutes les 30 secondes, sans appel GitHub (c'est ce que la file et la fin automatique ont déjà vu).
 
 Quand sa pull request est fusionnée : **Publier une nouvelle version** sur la page de suivi (automatique pour une intégration pas encore publiée, si la fin automatique est active). Les nouveaux lancements ont déjà ces règles, et un `SECURITY.md` au nom de l'intégration.
 
@@ -501,6 +501,7 @@ Les durées, la CI et les relances ne comptent que les intégrations lancées ic
 **Notifications (Web Push)** : dans **Mon compte → Notifications** (ou **Réglages → Alertes** quand les comptes sont désactivés), **Activer sur cet appareil**. Une notification arrive alors sur ce téléphone ou cet ordinateur, même appli fermée :
 
 - les mêmes cas que les [alertes](#supervision-et-alertes) (Claude arrêté, CI encore en échec, publication en échec, jeton qui expire), pour la personne qui a lancé l'intégration et les administrateurs ;
+- la **fin d'un lot** de lancements, pour la personne qui l'a lancé (les administrateurs si son compte est supprimé ou désactivé) ;
 - **« … est publiée »** à la fin d'une publication ;
 - un clic ouvre la page de suivi de l'intégration.
 
@@ -512,10 +513,12 @@ L'appli s'installe comme une application (PWA) : sur Android et sur ordinateur (
 
 **Fin du développement automatique** (Réglages → Forum et publication → **Fin du développement**, vérifié toutes les 5 minutes) :
 
-- **Tout automatique** (par défaut) : si Claude s'arrête avant la fin (limite de tours, « Reached maximum number of turns », limite de l'abonnement, ou durée maximale de l'exécution), l'appli lui demande de reprendre là où il s'est arrêté (après la remise à zéro pour l'abonnement), 3 fois au plus ; elle n'ouvre jamais de pull request pour un travail inachevé. Une exécution annulée à la main n'est pas relancée. Une pull request venue d'un fork n'est jamais prise pour celle de Claude, donc jamais fusionnée toute seule. Quand Claude a fini et poussé sa branche, l'appli ouvre la pull request et lance la CI. Si la CI échoue, elle demande à Claude de corriger (une fois par commit, 3 fois au plus). Si la CI est verte, elle fusionne la pull request, puis lance la publication ci-dessous et l'annonce de la sortie sur le forum. Les pull requests de **Dependabot** dont les vérifications sont toutes vertes sont aussi fusionnées, sur les dépôts du compte cible (lancés depuis l'appli ou importés de ce compte). Jamais sur un dépôt d'un autre compte importé « en collaboration » : son propriétaire garde la main.
+- **Tout automatique** (par défaut) : si Claude s'arrête avant la fin (limite de tours, « Reached maximum number of turns », limite de l'abonnement, ou durée maximale de l'exécution), l'appli lui demande de reprendre là où il s'est arrêté (après la remise à zéro pour l'abonnement), 3 fois au plus ; elle n'ouvre jamais de pull request pour un travail inachevé. Une exécution annulée à la main n'est pas relancée. Une pull request venue d'un fork n'est jamais prise pour celle de Claude, donc jamais fusionnée toute seule. Quand Claude a fini et poussé sa branche, l'appli ouvre la pull request et lance la CI. Si la CI échoue, elle demande à Claude de corriger (une fois par commit, 3 fois au plus). Si la pull request est en conflit avec la branche principale, elle demande à Claude de régler le conflit (mêmes limites), puis vous alerte s'il reste. Si la CI est verte, elle fusionne la pull request, puis lance la publication ci-dessous et l'annonce de la sortie sur le forum. Les pull requests de **Dependabot** dont les vérifications sont toutes vertes sont aussi fusionnées, sur les dépôts du compte cible (lancés depuis l'appli ou importés de ce compte).
 - En « tout automatique », le bouton **Publier** fusionne lui-même la pull request de Claude si sa CI est verte (sinon il dit pourquoi : CI en cours, en échec, ou pas encore lancée). L'onglet **Développement** affiche ce que la fin automatique a fait en dernier et pourquoi elle attend (Claude au travail, CI en cours, corrections demandées, erreur…).
 - **Publication automatique** : vous relisez et fusionnez vous-même la pull request ; la publication part dès qu'elle est fusionnée.
 - **Manuelle** : le bouton **Publier**.
+- **Par intégration** : la page de suivi (onglet **Développement**) permet un autre choix que celui des Réglages, pour un seul dépôt.
+- **Dépôt d'un autre compte** importé « en collaboration » : rien n'y est automatique (ni pull request, ni fusion, ni relance de Claude, ni publication), quel que soit le réglage. Son propriétaire garde la main. Vos clics sur **Terminer** et **Publier** marchent toujours.
 
 Le nom affiché dans Gladys est limité à **30 caractères** (règle du store) : le formulaire le refuse au-delà, et le lancement en un clic le raccourcit (« Navitia (réseaux de transport français) » → « Navitia »).
 
@@ -532,6 +535,8 @@ La publication (automatique, ou un clic sur **Publier** dans l'écran de suivi, 
 7. **Annonce de la sortie** : en mode automatique, le message « … sont sorties en v1.1.0 » est posté dès la fin de la publication (pour un lot : quand toutes ses intégrations sont publiées, en un seul message). En mode manuel, il est à poster depuis **Mes intégrations**.
 
 Si une étape échoue, corrigez le problème puis cliquez sur **Relancer** sur cette étape : la publication reprend là où elle s'est arrêtée. Une release en échec est relancée sur la même version (« re-run failed jobs ») : jamais deux montées de version pour une seule publication.
+
+Si l'appli redémarre pendant une publication, elle **reprend toute seule** à l'étape coupée (2 fois au plus par publication, et seulement si l'étape a commencé il y a moins de 2 heures), sans demander deux fois la même release. Si la demande est introuvable sur GitHub, l'étape reste en erreur : **Relancer**. Rien ne reprend avec `DRY_RUN`, ni après une restauration.
 
 ## Connecter son compte du forum
 
@@ -630,6 +635,7 @@ Si le jeton GitHub est dans `.env`, sauvegardez aussi ce fichier, en lieu sûr.
 - Ces copies sont sur le **même disque** que les données : elles protègent d'un fichier abîmé ou d'une fausse manœuvre, pas de la perte du disque. Copiez `data/backups` ailleurs (rsync, restic…) pour cela.
 - Elles contiennent les mêmes clés que `state.json` : à protéger de la même façon (fichiers lisibles par l'utilisateur de l'appli seulement).
 - **Restaurer depuis l'appli** (**Réglages → Sauvegardes**, administrateurs) : la liste des copies, chacune avec **Restaurer**. Tout l'état revient à cette date (intégrations, réglages, jetons, comptes) ; rien n'est changé sur GitHub. L'état d'avant est d'abord copié (`avant-restauration-AAAA-MM-JJ-HHMMSS.json.gz`, les 3 dernières gardées, dans la même liste) : on peut revenir en arrière. Refusé pendant un lancement, une publication ou un lot, et si la sauvegarde ne contient aucun compte. Rien d'ancien ne repart : les lots programmés sont annulés, la file **Demander à Claude** et les suivis **Terminer** sont vidés. Les sessions des comptes qui existent encore restent ouvertes. Noté dans le journal.
+- **Télécharger** (même liste, administrateurs) : la copie telle quelle (`.json.gz`), pour la garder ailleurs. Le mot de passe est redemandé si la connexion date de plus de 10 minutes : le fichier contient tous les jetons et les comptes. Noté dans le journal.
 - **Restaurer en ligne de commande** (appli qui ne démarre plus), appli arrêtée :
 
   ```bash
@@ -674,7 +680,7 @@ scrape_configs:
 
 **Alertes** (**Réglages → Alertes**, administrateurs) : un message part hors de l'appli quand quelque chose demande une personne.
 
-- Quand : Claude arrêté sur une erreur ou sur la limite de l'abonnement, CI encore en échec après 3 demandes de correction, publication en échec, quota GitHub sous la réserve de 500 appels, sauvegarde en échec, jeton GitHub ou Claude qui expire dans moins de 7 jours.
+- Quand : Claude arrêté sur une erreur ou sur la limite de l'abonnement, CI encore en échec après 3 demandes de correction, conflit de fusion pas réglé, publication en échec, fin d'un lot de lancements (combien ont réussi, lesquels sont en erreur), quota GitHub sous la réserve de 500 appels, sauvegarde en échec, jeton GitHub ou Claude qui expire dans moins de 7 jours.
 - Où : un sujet **ntfy** (`https://ntfy.sh/mon-sujet`, ou votre serveur ntfy), ou un **webhook JSON** (Slack, Mattermost, Discord, ou le vôtre : champs `title`, `message`, `link`, `text`, `content`). Un jeton facultatif est envoyé en `Authorization: Bearer`.
 - Pas d'e-mail direct (l'appli n'a pas de client SMTP) : ntfy sait transférer vers un e-mail.
 - La même alerte part **une fois par jour au plus**, et repart si le problème revient après avoir disparu.
@@ -694,13 +700,13 @@ scrape_configs:
 
    **Masquer** (sur chaque idée « Libre ») met de côté une idée que vous ne ferez pas tout de suite (Bluetooth, WebRTC…). Pour en masquer plusieurs d'un coup, tapez une recherche (par ex. `bluetooth`) ou choisissez une catégorie : le bouton **Masquer ces N idées** apparaît en haut. Le bouton **Masquées (N)** les montre à nouveau, chacune avec **Réafficher**. La liste est gardée par compte, sur le serveur : la même sur le téléphone et l'ordinateur.
    **Nouvelle intégration** (en haut du tableau de bord) lance une idée **absente du tracker** : le même formulaire, vide. Vous écrivez le nom, les descriptions (fr, en, de, es), 1 à 3 catégories et le cahier des charges (ce que Claude suivra). Le nom est vérifié comme les autres (store, forum, GitHub), et la suite est la même : dépôt, issue de suivi, « Je prends : » sur le forum, Claude, publication. **Modèle de cahier des charges** (bloc Avancé) remplit le cahier des charges avec un plan à compléter : service en ligne (API cloud), appareil sur le réseau local, MQTT, webhook, calendrier.
-2. **Personnaliser…** (lien sous le bouton Lancer) ouvre le formulaire : nom, dépôt et vérification du nom en direct. Le reste (descriptions, catégories, mots-clés, cahier des charges, actions automatiques, simulation) est dans le bloc **Avancé**, replié.
+2. **Personnaliser…** (lien sous le bouton Lancer) ouvre le formulaire : nom, dépôt et vérification du nom en direct. Le reste (descriptions, catégories, mots-clés, cahier des charges, actions automatiques, simulation) est dans le bloc **Avancé**, replié. Ce que vous tapez est gardé en **brouillon** dans ce navigateur (7 jours, jamais de jeton GitHub ou Claude) jusqu'au lancement ; **Repartir de zéro** l'efface.
    L'action « Activer les alertes et correctifs de sécurité (Dependabot) » est **décochée par défaut** (les correctifs automatiques ouvrent des pull requests Dependabot sur chaque nouveau dépôt) : cochez-la dans le formulaire pour l'appliquer. Le lancement en un clic et les lots ne l'appliquent pas.
 3. **Suivi** : les 15 étapes s'affichent en direct, avec leur état (fait, en cours, attention, erreur, à faire). Chaque étape a un journal, et un bouton **Relancer** quand elle est en erreur ou en attention. En simulation, l'étape « Personnaliser » montre le contenu exact des fichiers qui seraient écrits.
 4. **Suivi, onglet Développement** : voir [Suivre le développement en direct](#suivre-le-développement-en-direct).
    Le bouton **Publier**, sous les étapes du lancement : voir [Publier dans le store](#publier-dans-le-store).
 5. **Mes intégrations** : toutes vos intégrations lancées et leur état, et le message « Je prends : » à poster sur le forum pour celles pas encore annoncées. Une simulation peut être oubliée, une intégration **retirée** de la liste (voir plus haut).
-6. **Réglages communs** (pour toute l'appli, modifiables par les administrateurs) : jeton GitHub, compte GitHub cible, dépôt de référence, topics en plus, collaborateurs invités et leur droit, suivi des dépôts (Watch), nombre de tours de Claude, sujet du forum.
+6. **Réglages communs** (pour toute l'appli, modifiables par les administrateurs) : jeton GitHub, compte GitHub cible, dépôt de référence, topics en plus, collaborateurs invités et leur droit, suivi des dépôts (Watch), nombre de tours de Claude, sujet du forum. L'appli demande avant de quitter la page avec des modifications non enregistrées.
 
    - **Topic** : chaque nouveau dépôt reçoit le topic `gladys-assistant-integration` dès le lancement (réglable dans `config/repo-settings.json`, `topics.launch`).
    - **Collaborateurs** : par défaut `guim31`, `cicoub13`, `William-De71` et `LM1LC3N7` reçoivent une invitation sur chaque nouveau dépôt, avec le droit « Écriture ». Le droit choisi ne compte que pour un dépôt d'organisation (sur un compte personnel, GitHub donne toujours l'écriture). Le compte propriétaire n'est jamais invité.

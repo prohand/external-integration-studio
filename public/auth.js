@@ -3,7 +3,7 @@
 // recovery code), first setup, "Mon compte" and "Utilisateurs" pages.
 // -----------------------------------------------------------------------------
 
-import { api, ask, copyText, errorBox, field, formatDate, h, icon, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, statTiles } from './ui.js';
+import { api, ask, copyText, errorBox, field, formatDate, h, icon, leaveOk, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, statTiles } from './ui.js';
 import { qrSvg } from './qr.js';
 import { locale, t, tn, tParts, ts } from './i18n.js';
 import { forumAccount } from './forum-account.js';
@@ -121,7 +121,7 @@ function askPassword(message = t('Confirmez avec votre mot de passe.')) {
 }
 
 /** Calls `fn(body)`; if the server asks for the password, asks it and retries. */
-async function withPassword(fn) {
+export async function withPassword(fn) {
   try {
     return await fn({});
   } catch (err) {
@@ -205,6 +205,7 @@ function renderUserBox() {
 }
 
 async function logout() {
+  if (!(await leaveOk())) return;
   auth.onLeave?.(); // live streams closed, the pending answers not drawn
   await api('auth/logout', { method: 'POST' }).catch(() => {});
   auth.me = null;

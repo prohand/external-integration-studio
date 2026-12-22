@@ -6,12 +6,12 @@
 import { api, ask, emptyState, extLink, formatDate, h, hold, keepFocus, keyed, navId, notify, notifyError, release } from '../ui.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
 import { authDisabled } from '../auth.js';
-import { normalize, phaseBadge, state } from './shared.js';
+import { MINE_SORTS, normalize, phaseBadge, readPref, sortMine, state } from './shared.js';
 import { loadMineFeatures, showMine, updateTodo } from './mine.js';
 
 // « Mes intégrations »: filters kept while moving between pages.
 // scope 'own': my repositories by default, the ones in collaboration one choice away.
-export const mine = { search: '', phase: '', scope: 'own', list: [], features: {}, featuresError: null, todo: {}, branches: {}, branchSel: new Set() };
+export const mine = { search: '', phase: '', scope: 'own', list: [], features: {}, featuresError: null, todo: {}, branches: {}, branchSel: new Set(), sort: MINE_SORTS.includes(readPref('mineSort')) ? readPref('mineSort') : '' };
 
 /** What the previous user read and typed (logout, another login); the state, type and scope filters stay. */
 export function resetMine() {
@@ -28,6 +28,10 @@ const PHASES = {
   error: t('En erreur'),
   simulation: t('Simulations'),
 };
+
+// Sort « État »: what waits for someone first (Claude stopped: with the errors).
+const PHASE_ORDER = ['error', 'running', 'dev', 'published', 'simulation'];
+const phaseRank = (integ) => (claudeStopped(integ) ? 0 : PHASE_ORDER.indexOf(phaseOf(integ)));
 
 /** Phase of an integration, for the filters and the counters (same logic as phaseBadge). */
 function phaseOf(integ) {
@@ -183,7 +187,7 @@ export async function claudeRepos(kind, list, button) {
 // What the last pass saw: Claude still at work, or stopped (« Relancer Claude »): not finished.
 const NOT_FINISHED = ['claude-working', 'claude-resumed', 'claude-resume-sent', 'claude-stopped', 'claude-limit', 'nothing'];
 // Work to carry on: a pull request (CI, merge) or a branch without one.
-const WORK_FOUND = ['pr-opened', 'pr-draft', 'ci-requested', 'ci-running', 'fix-asked', 'ci-failed', 'wait-merge'];
+const WORK_FOUND = ['pr-opened', 'pr-draft', 'ci-requested', 'ci-running', 'fix-asked', 'ci-failed', 'conflict-asked', 'conflict', 'wait-merge'];
 
 export function canFinish(integ) {
   const f = mine.features[integ.id];
@@ -232,7 +236,7 @@ export async function runBatch(button, list, fn) {
 }
 
 /** The repository belongs to the target account (else: I am a collaborator). */
-function isOwnRepo(integ) {
+export function isOwnRepo(integ) {
   return !mine.owner || String(integ.owner ?? '').toLowerCase() === mine.owner.toLowerCase();
 }
 
@@ -341,6 +345,37 @@ function claudeLine(integ) {
   if (!parts.length) return null;
   return h('div', { class: 'mine-claude muted small' }, parts.flatMap((p, i) => (i ? [' · ', p] : [p])));
 }
+
+const QUEUE_PACK = 100; // integrations per call
+
+/** « Retirer de la file »: requests not sent to Claude yet, forgotten. */
+export async function unqueue(list, button) {
+  if (list.length > 1 && !(await ask(tn(list.length, 'Retirer {n} demande de la file ? Elle n’est pas envoyée à Claude.', 'Retirer {n} demandes de la file ? Elles ne sont pas envoyées à Claude.'), { ok: t('Vider la file') }))) return;
+  hold(button);
+  try {
+    let removed = 0;
+    for (let n = 0; n < list.length; n += QUEUE_PACK) {
+      removed += (await api('features/queue/remove', { method: 'POST', body: { ids: list.slice(n, n + QUEUE_PACK).map((i) => i.id) } })).removed;
+    }
+    // Sent to Claude between the drawing of the page and the click: nothing left to remove.
+    if (removed) notify(tn(removed, '{n} demande retirée de la file.', '{n} demandes retirées de la file.'), { tone: 'ok' });
+    else notify(t('Rien à retirer : la demande est déjà partie.'), { tone: 'warn' });
+  } catch (err) {
+    notifyError(err.message);
+  }
+  mine.list = await api('launches').catch(() => mine.list);
+  await loadMineFeatures();
+  release(button);
+}
+
+/** The button of a queued row (list, and detail of « Demandes à Claude »). */
+export const unqueueButton = (integ) =>
+  keyed(`unqueue:${integ.id}`, h('button', {
+    class: 'button small',
+    type: 'button',
+    title: t('La demande n’est pas encore partie : elle est oubliée, rien n’est envoyé à Claude'),
+    onclick: (e) => unqueue([integ], e.currentTarget),
+  }, t('Retirer de la file')));
 
 /** Posts the @claude request; returns true when done. */
 async function askFeatures(integ, button, { quiet = false } = {}) {
@@ -523,6 +558,7 @@ function mineRow(integ) {
         retryButton,
         askButton,
         connectButton,
+        integ.featuresQueued ? unqueueButton(integ) : null,
         // Links kept together: below the button when the column is narrow.
         h('span', { class: 'mine-links' },
           h('a', { href: `#/suivi/${integ.id}` }, t('Suivi')),
@@ -629,7 +665,7 @@ function drawMineList() {
   }
   updateTodo();
 
-  const shown = list.filter((i) => mineMatches(i));
+  const shown = sortMine(list.filter((i) => mineMatches(i)), mine.sort, phaseRank, locale);
   const pages = Math.max(1, Math.ceil(shown.length / MINE_PAGE_SIZE));
   mine.page = Math.min(mine.page ?? 0, pages - 1);
   const slice = shown.slice(mine.page * MINE_PAGE_SIZE, (mine.page + 1) * MINE_PAGE_SIZE);

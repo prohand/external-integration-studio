@@ -10,15 +10,17 @@
 //     in merge mode), then a new version is published;
 //   - merge: Dependabot's pull requests whose checks are all green are merged too,
 //     on every launched repository (published or not: an open pull request
-//     would also stop the publication). Never on a repository of another account
-//     imported « en collaboration »: its owner merges them.
+//     would also stop the publication).
+// Each integration follows its own mode when it has one (integ.autoPublish), else the
+// one of Réglages. Nothing of this on a repository of another account imported « en
+// collaboration »: its owner decides, or a person clicks (« Terminer », « Publier »).
 // Checked every 5 minutes.
 // -----------------------------------------------------------------------------
 
 import { withSource } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { log } from '../log.js';
-import { MAX_FIX_REQUESTS, MAX_RESUMES, afterStop, claudeRunsOf, devSnapshot, ensureBranchCi } from './dev.js';
+import { MAX_FIX_REQUESTS, MAX_RESUMES, afterStop, claudeRunsOf, devSnapshot, ensureBranchCi, mergePull, mergeState, solveConflict } from './dev.js';
 import { dependabotRepos } from './inbox.js';
 
 export const AUTOPILOT_POLL_MS = 5 * 60_000;
@@ -37,11 +39,12 @@ export class AutoPilot {
    * @param {object} o
    * @param {import('../db.js').Db} o.db
    * @param {(integ) => import('../github.js').GitHub} o.ghFor - client with the launcher's token
-   * @param {() => 'merge' | 'publish' | 'off'} o.mode
+   * @param {(integ) => 'merge' | 'publish' | 'off'} o.mode - of this integration
    * @param {(integ) => boolean} o.eligible - launch finished, not publishing, not published
    * @param {(integ) => boolean} [o.featuresEligible] - published, « Demander à Claude » not yet released
-   * @param {(integ) => boolean | Promise<boolean>} [o.ownRepo] - the repository belongs to the target
-   *   account (not imported from another account): Dependabot's pull requests may be merged
+   * @param {(integ) => boolean | null | Promise<boolean | null>} [o.ownRepo] - the repository belongs to
+   *   the target account: true; imported from another account: false, nothing automatic there;
+   *   not known yet: null, looked at again at the next pass
    * @param {object} o.actions - { openPr(integ, snap), askClaude(integ, text, { on }), startPublication(integ),
    *   finishFeatures(integ), cleanBranches(integ) }
    */
@@ -77,27 +80,27 @@ export class AutoPilot {
   checkAll() {
     if (this.running) return this.running;
     this.running = withSource(msg('fin automatique'), async () => {
-      if (this.mode() === 'off') return;
-      // Few GitHub calls left: wait for the reset (what a person clicks goes first).
-      const list = this.db
-        .read()
-        .integrations.filter((integ) => !integ.simulate && integ.repoCreated && this.ghFor(integ).token && !this.ghFor(integ).lowQuota?.());
-      // Dependabot: only the repositories of the target account (another account's
-      // repository, imported « en collaboration », is left to its owner).
-      const own = new Set();
-      if (this.mode() === 'merge') {
-        for (const integ of list) if (await Promise.resolve(this.ownRepo(integ)).catch(() => false)) own.add(integ.id);
+      const notes = new Map(); // id -> last pass, null: forget the last error, false: forget it whatever it says
+      const list = [];
+      for (const integ of this.db.state.integrations) {
+        // Few GitHub calls left: wait for the reset (what a person clicks goes first).
+        if (integ.simulate || !integ.repoCreated || this.mode(integ) === 'off' || !this.ghFor(integ).token || this.ghFor(integ).lowQuota?.()) continue;
+        const own = await Promise.resolve(this.ownRepo(integ)).catch(() => null);
+        if (own) list.push({ id: integ.id, owner: integ.owner, repoName: integ.repoName, launchedBy: integ.launchedBy, mode: this.mode(integ) });
+        // « will be merged when green… » said before the repository was left to its owner.
+        else if (own === false && integ.autopilot?.last) notes.set(integ.id, false);
       }
-      const dependabot = own.size ? await this.dependabotSearch(list.filter((integ) => own.has(integ.id))) : new Map();
-      const notes = new Map(); // id -> last pass, or null: forget the last error
+      const merging = list.filter((integ) => integ.mode === 'merge');
+      const dependabot = merging.length ? await this.dependabotSearch(merging) : new Map();
       let saved = Date.now();
       for (const listed of list) {
         // A pass over many repositories lasts minutes: each one as it is now (published meanwhile
         // with « Publier »: not a second time), not as it was at the start.
         let integ = this.current(listed.id);
-        if (!integ) continue;
+        if (!integ || this.mode(integ) === 'off') continue;
         try {
-          if (this.mode() === 'merge' && own.has(integ.id)) {
+          // (« merge » chosen during the pass: at the next one, its owner was not searched.)
+          if (listed.mode === 'merge' && this.mode(integ) === 'merge') {
             // Only the repositories where the search found a pull request of Dependabot
             // (every repository when the search failed).
             const found = dependabot.get(this.ghFor(integ));
@@ -140,7 +143,7 @@ export class AutoPilot {
 
   /** One integration: returns what was done (for the logs and the tests). */
   async check(integ) {
-    const mode = this.mode();
+    const mode = this.mode(integ);
     if (mode === 'off') return 'off';
     const gh = this.ghFor(integ);
     if (!this.memo.has(integ.id)) this.memo.set(integ.id, {});
@@ -219,6 +222,23 @@ export class AutoPilot {
     }
     if (snap.pr?.state !== 'open' || snap.pr.draft) return 'nothing';
 
+    // Conflict with the default branch: before the CI, GitHub does not run it then.
+    const { number } = snap.pr;
+    const conflict = async (state) => {
+      const { outcome, memo: asked } = await solveConflict(integ, {
+        number,
+        sha: state.sha,
+        memo: pilot,
+        run: claudeRuns[0],
+        lang: this.githubLang(),
+        ask: (text) => this.actions.askClaude(integ, text, { on: number }),
+      });
+      if (asked.conflictAsks) await this.save(integ.id, { ...pilot, ...asked });
+      return outcome;
+    };
+    const mergeable = await mergeState(gh, integ, number);
+    if (mergeable.conflict) return conflict(mergeable);
+
     // CI of the pull request.
     if (!snap.ci || snap.ci.status === 'none') {
       await ensureBranchCi(gh, integ, snap, memo);
@@ -226,11 +246,13 @@ export class AutoPilot {
     }
     if (snap.ci.status !== 'completed') return 'ci-running';
     if (snap.ci.conclusion === 'success') {
-      await gh.put(`/repos/${repo}/pulls/${snap.pr.number}/merge`, {
+      if (!mergeable.known) return 'ci-running'; // GitHub is still computing whether it can be merged: next pass
+      const refused = await mergePull(gh, integ, number, {
         merge_method: 'squash',
         commit_title: `${snap.pr.title} (#${snap.pr.number})`,
         sha: snap.ci.headSha, // the commit whose CI is green: refused by GitHub when another one came since
       });
+      if (refused) return refused.conflict ? conflict(refused) : 'ci-running';
       await this.save(integ.id, { ...pilot, mergedAt: new Date().toISOString(), publishedFor: snap.pr.number });
       log.info(msg('{repo} : CI verte, pull request #{number} fusionnée automatiquement, publication', { repo, number: snap.pr.number }));
       await this.actions.startPublication(integ);
@@ -314,7 +336,8 @@ export class AutoPilot {
 
   /**
    * Last pass of each integration, shown in the Développement tab: Map id -> { at, outcome,
-   * message? }, or null to forget the last error (a later pass went through). Written together:
+   * message? }, null to forget the last error (a later pass went through), or false to forget
+   * the last pass whatever it says. Written together:
    * each write saves the whole state. Never throws.
    */
   async saveNotes(notes) {
@@ -328,7 +351,7 @@ export class AutoPilot {
           const last = all.get(integ.id);
           const known = integ.autopilot?.last;
           if (!last) {
-            if (known?.outcome === 'error') delete integ.autopilot.last;
+            if (known && (last === false || known.outcome === 'error')) delete integ.autopilot.last;
           } else if (!(known?.at > last.at)) {
             // (Newer: « Relancer Claude » clicked since.)
             integ.autopilot = { ...integ.autopilot, last };
