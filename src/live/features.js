@@ -5,9 +5,10 @@
 // not usable in scenes or dashboards.
 // -----------------------------------------------------------------------------
 
+import { isFromRepo } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { FEATURE_SECTIONS } from '../launch/texts.js';
-import { MISS_MS, claudeRunsOf, claudeStop, pullsPath } from './dev.js';
+import { MAX_FIX_REQUESTS, MAX_RESUMES, MISS_MS, afterStop, claudeRunsOf, claudeStop, mergePull, mergeState, pullsPath, solveConflict } from './dev.js';
 
 export const MANIFEST = 'gladys-assistant-integration.json';
 
@@ -82,20 +83,25 @@ export function manifestFeatures(text) {
   };
 }
 
+/** Of `pulls`, those of Claude's branches (never from a fork). */
+const claudePulls = (pulls, integ) =>
+  (Array.isArray(pulls) ? pulls : []).filter((p) => String(p.head?.ref ?? '').startsWith('claude/') && isFromRepo(p, integ.owner, integ.repoName));
+
 /**
  * Claude's work not yet on the default branch: its open pull request, else its
  * newest `claude/` branch ahead of the default branch without any pull request
  * (claude-code-action pushes the branch and only gives a « Create PR » link).
- * Null when there is none.
+ * Null when there is none. `since` (ISO date): only the pull requests opened after it (an older
+ * one, left open on purpose, is not the work of a later request).
  * @param {import('../github.js').GitHub} gh
  */
-export async function claudeWork(gh, integ, known) {
+export async function claudeWork(gh, integ, known, since = '') {
   const repo = `/repos/${integ.owner}/${integ.repoName}`;
   const base = integ.defaultBranch || 'main';
   // `known`: the pull requests just read by the caller (not asked twice).
   const pulls = known ?? (await gh.get(pullsPath(integ)));
-  const list = (Array.isArray(pulls) ? pulls : []).filter((p) => String(p.head?.ref ?? '').startsWith('claude/'));
-  const open = list.find((p) => p.state === 'open');
+  const list = claudePulls(pulls, integ);
+  const open = list.find((p) => p.state === 'open' && (!since || p.created_at > since));
   if (open) return { kind: 'pr', branch: open.head.ref, pr: { number: open.number, url: open.html_url, draft: Boolean(open.draft) } };
   const used = new Set(list.map((p) => p.head?.ref));
   const branches = await gh.get(`${repo}/branches?per_page=100`).catch(() => []);
@@ -147,7 +153,6 @@ export async function readFeatures(gh, integ, { baseManifest } = {}) {
 }
 
 const GREEN = ['success', 'skipped', 'neutral'];
-const MAX_RESUMES = 3;
 
 // Jobs and logs of Claude's finished runs, per integration (in memory): a stopped
 // run is not downloaded again at each pass (its log can weigh megabytes).
@@ -175,6 +180,8 @@ export const FINISH_TEXT = {
   'ci-running': msg('CI en cours.'),
   'fix-asked': msg('CI en échec : correction demandée à Claude.'),
   'ci-failed': msg('CI en échec : déjà signalé à Claude, voyez la pull request.'),
+  'conflict-asked': msg('Pull request en conflit : résolution demandée à Claude.'),
+  conflict: msg('Pull request encore en conflit après les demandes à Claude : à régler à la main.'),
   'wait-merge': msg('CI verte : en attente de votre fusion de la pull request.'),
   merged: msg('CI verte : pull request fusionnée, publication lancée.'),
   publish: msg('Pull request fusionnée : publication de la nouvelle version lancée.'),
@@ -225,13 +232,12 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
   if (stop) {
     const resumes = memo.resumes ?? 0;
     if (memo.resumedRun === run.id) return done('claude-working');
-    if (stop.reason === 'error' || resumes >= MAX_RESUMES) return done('claude-stopped');
-    if (stop.reason === 'limit' && (!stop.resetAt || new Date(stop.resetAt) > new Date())) {
-      return done('claude-limit', { limitResetAt: stop.resetAt ?? null });
-    }
+    const next = afterStop(stop, resumes, MAX_RESUMES);
+    if (next === 'stopped') return done('claude-stopped');
+    if (next === 'wait') return done('claude-limit', { limitResetAt: stop.resetAt ?? null });
     // On the open pull request when there is one: Claude goes on with its branch
     // (on the issue, claude-code-action would start a new branch).
-    const open = await claudeWork(gh, integ).catch(() => null);
+    const open = await claudeWork(gh, integ, undefined, since).catch(() => null);
     await actions.askClaude(
       integ,
       inLang(
@@ -245,9 +251,7 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
 
   // Merged since the request: the new version is published (once per pull request).
   const pulls = await gh.get(pullsPath(integ));
-  const mergedPr = (Array.isArray(pulls) ? pulls : []).find(
-    (p) => String(p.head?.ref ?? '').startsWith('claude/') && p.merged_at && p.merged_at > since,
-  );
+  const mergedPr = claudePulls(pulls, integ).find((p) => p.merged_at && p.merged_at > since);
   if (mergedPr) {
     if (memo.publishedFor === mergedPr.number) return done(integ.publish?.status === 'error' ? 'publish-error' : 'publishing');
     await actions.startPublication(integ);
@@ -255,7 +259,7 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
     return done('publish', { publishedFor: mergedPr.number });
   }
 
-  const work = await claudeWork(gh, integ, pulls);
+  const work = await claudeWork(gh, integ, pulls, since);
   if (!work) return done('nothing');
   if (work.kind === 'branch') {
     await actions.openPr(integ, work.branch);
@@ -264,8 +268,23 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
   if (work.pr.draft) return done('pr-draft');
   const pr = (Array.isArray(pulls) ? pulls : []).find((p) => p.number === work.pr.number);
   const sha = pr?.head?.sha;
+  // Before the CI: GitHub does not run it on a pull request in conflict.
+  const state = await mergeState(gh, integ, work.pr.number);
+  const conflict = async (s) => {
+    const { outcome, memo: asked } = await solveConflict(integ, {
+      number: work.pr.number,
+      sha: s.sha,
+      memo,
+      run,
+      lang,
+      ask: (text) => actions.askClaude(integ, text, { on: work.pr.number }),
+    });
+    return done(outcome, asked);
+  };
+  if (state.conflict) return conflict(state);
   const ciRuns = sha ? ((await gh.get(`${repo}/actions/runs?head_sha=${sha}&per_page=20`)).workflow_runs ?? []) : [];
-  const ci = ciRuns.find((r) => String(r.path ?? '').startsWith('.github/workflows/ci.yml'));
+  // « action_required » (pull request opened with GITHUB_TOKEN): it never runs by itself, started below.
+  const ci = ciRuns.find((r) => String(r.path ?? '').startsWith('.github/workflows/ci.yml') && r.conclusion !== 'action_required');
   if (!ci) {
     if (!sha || memo.ciRequestedFor === sha) return done('ci-running');
     await gh.post(`${repo}/actions/workflows/ci.yml/dispatches`, { ref: work.branch });
@@ -273,20 +292,24 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
   }
   if (ci.status !== 'completed') return done('ci-running');
   if (!GREEN.includes(ci.conclusion)) {
-    if (memo.fixAskedFor === sha) return done('ci-failed');
+    const asks = memo.fixAsks ?? 0;
+    if (memo.fixAskedFor === sha || asks >= MAX_FIX_REQUESTS) return done('ci-failed');
     await actions.askClaude(
       integ,
       `${inLang(lang, 'La CI échoue sur la pull request #{number} ({url}).', { number: work.pr.number, url: ci.html_url })} ` +
         inLang(lang, 'Corrige le problème sur la même branche, relance npm test, npm run lint et npm run format:check, puis pousse.'),
       { on: work.pr.number }, // on the pull request: the fix goes on its branch, not a new one
     );
-    return done('fix-asked', { fixAskedFor: sha });
+    return done('fix-asked', { fixAskedFor: sha, fixAsks: asks + 1 });
   }
   if (!merge) return done('wait-merge');
-  await gh.put(`${repo}/pulls/${work.pr.number}/merge`, {
+  if (!state.known) return done('ci-running'); // GitHub is still computing whether it can be merged: next pass
+  const refused = await mergePull(gh, integ, work.pr.number, {
     merge_method: 'squash',
     commit_title: `${pr?.title ?? 'Claude'} (#${work.pr.number})`,
+    sha, // the commit whose CI is green: refused by GitHub when another one came since
   });
+  if (refused) return refused.conflict ? conflict(refused) : done('ci-running');
   await actions.startPublication(integ);
   await actions.cleanBranches?.(integ);
   return done('merged', { publishedFor: work.pr.number });

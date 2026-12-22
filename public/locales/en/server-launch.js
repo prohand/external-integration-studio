@@ -89,6 +89,7 @@ export default {
   'Simulation : GET {path} puis chiffrement libsodium': 'Simulation: GET {path} then libsodium encryption',
   'Simulation : secret CLAUDE_CODE_OAUTH_TOKEN enregistré.': 'Simulation: secret CLAUDE_CODE_OAUTH_TOKEN saved.',
   'Secret CLAUDE_CODE_OAUTH_TOKEN enregistré (chiffré).': 'Secret CLAUDE_CODE_OAUTH_TOKEN saved (encrypted).',
+  'Déjà envoyée au forum (message en attente de validation par un modérateur).': 'Already sent to the forum (post waiting for a moderator’s approval).',
   'Déjà annoncée sur le forum (message n° {post}).': 'Already announced on the forum (post #{post}).',
   'Simulation : serait ajoutée au prochain message « Je prends » du forum.': 'Simulation: would be added to the next “Je prends” (I’ll take it) post on the forum.',
   'Pas encore annoncée : le message « Je prends » est à poster depuis « Mes intégrations » (compte du forum non connecté, ou envoi en échec).':
@@ -98,6 +99,8 @@ export default {
   'Simulation : issue #{number} créée, Claude est sollicité (@claude).': 'Simulation: issue #{number} created, Claude is called (@claude).',
   'Simulation : issue #{number} créée.': 'Simulation: issue #{number} created.',
   'Issue #{number} créée, Claude est sollicité (@claude).': 'Issue #{number} created, Claude is called (@claude).',
+  'Issue #{number} créée sans appeler Claude : son secret n’est pas enregistré. Relancez l’étape « Secret Claude », puis écrivez-lui de développer l’intégration (onglet « Développement »).':
+    'Issue #{number} created without calling Claude: its secret is not saved. Restart the “Claude secret” step, then write to it to develop the integration (“Development” tab).',
   'Issue #{number} créée.': 'Issue #{number} created.',
   'Simulation : {name} n’est pas réservée (rien n’a été créé).': 'Simulation: {name} is not reserved (nothing was created).',
   'L’idée passe « En cours » dans l’appli, en attendant le tracker.': 'The idea becomes “In progress” in the app, until the tracker catches up.',
@@ -174,6 +177,8 @@ export default {
 
   // --- launch form (src/launch/validate.js) ---
   'De 2 à 30 caractères (règle du store Gladys).': '2 to 30 characters (Gladys store rule).',
+  'Ce nom sert aussi à l’image Docker : il doit finir par une lettre ou un chiffre, sans point ni souligné à côté d’un autre signe.':
+    'This name is also the name of the Docker image: it must end with a letter or a digit, without a dot or an underscore next to another sign.',
   'Lettres, chiffres, points, tirets et soulignés seulement (100 caractères au plus).': 'Letters, digits, dots, hyphens and underscores only (100 characters at most).',
   'Le nom du dépôt doit commencer par gladys- (l’appli ne travaille que sur les dépôts gladys-…).':
     'The repository name must start with gladys- (the app only works on gladys-… repositories).',
@@ -203,6 +208,7 @@ export default {
   terminée: 'completed',
   'Contrôle du store : {detail}': 'Store check: {detail}',
   'Release : {detail}': 'Release: {detail}',
+  'Suivi interrompu ({error}) : nouvel essai': 'Follow-up interrupted ({error}): trying again',
   '{label} : pas terminé après {minutes} min. Relancez cette étape pour continuer à attendre.':
     '{label}: not finished after {minutes} min. Retry this step to keep waiting.',
   'aucune vérification (CI) n’a encore tourné': 'no check (CI) has run yet',
@@ -242,10 +248,13 @@ export default {
   'Topic {topic} ajouté, {wip} retiré : l’indexeur du store peut la trouver.': 'Topic {topic} added, {wip} removed: the store indexer can find it.',
   'Topic {topic} ajouté : l’indexeur du store peut la trouver.': 'Topic {topic} added: the store indexer can find it.',
   'L’indexeur du store refuse l’intégration : {reason}': 'The store indexer refuses the integration: {reason}',
+  'Le store montre encore la version {version} : l’indexeur n’a pas encore vu la {release}. Cliquez sur « Relancer » plus tard pour vérifier.':
+    'The store still shows version {version}: the indexer has not seen {release} yet. Click “Restart” later to check.',
   'Visible dans le store en {version}.': 'Visible in the store as {version}.',
   'Visible dans le store.': 'Visible in the store.',
   'Pas encore dans le store : l’indexeur n’est pas encore passé. Cliquez sur « Relancer » plus tard pour vérifier.':
     'Not in the store yet: the indexer has not run yet. Click “Restart” later to check.',
+  'Sortie déjà envoyée au forum (message en attente de validation par un modérateur).': 'Release already sent to the forum (post waiting for a moderator’s approval).',
   'Sortie déjà annoncée (message n° {post}).': 'Release already announced (post #{post}).',
   'Ajoutée au prochain message « sorties » du forum (comme mise à jour) : à poster depuis « Mes intégrations ».':
     'Added to the next “releases” post on the forum (as an update): to be posted from “My integrations”.',
@@ -282,9 +291,16 @@ export default {
   'Idée introuvable dans le tracker': 'Idea not found in the tracker',
   'Choisissez de 2 à {max} idées.': 'Choose 2 to {max} ideas.',
   'Idée introuvable dans le tracker : {key}.': 'Idea not found in the tracker: {key}.',
+  'Déjà annoncée entre-temps (une au moins de ces intégrations) : rechargez la page.': 'Already announced in the meantime (at least one of these integrations): reload the page.',
   'Deux idées donnent le même dépôt ({repo}) : lancez-les séparément.': 'Two ideas give the same repository ({repo}): launch them separately.',
   'Ce lot n’est pas (ou plus) programmé.': 'This batch is not (or no longer) scheduled.',
   'Ce lot n’est plus programmé.': 'This batch is no longer scheduled.',
+  'Lot de lancements terminé': 'Batch of launches finished',
+  '{n} lancement réussi': '{n} launch succeeded',
+  '{n} lancements réussis': '{n} launches succeeded',
+  '{n} lancement en erreur : {names}': '{n} launch failed: {names}',
+  '{n} lancements en erreur : {names}': '{n} launches failed: {names}',
+  'Alerte de fin du lot {id} : {error}': 'Alert for the end of batch {id}: {error}',
 
   // --- publication and Claude options (src/app/publish.js) ---
   'les Actions peuvent maintenant ouvrir les pull requests de Claude': 'Actions can now open Claude’s pull requests',
@@ -297,6 +313,12 @@ export default {
   'Le lancement doit être terminé avant de publier (voir les étapes en erreur).': 'The launch must be finished before publishing (see the failed steps).',
   'Aucun jeton GitHub réglé (Mon compte de la personne qui a lancé, ou Réglages).': 'No GitHub token set (My account of the person who launched, or Settings).',
   'Mode simulation (DRY_RUN) : la publication est désactivée.': 'Simulation mode (DRY_RUN): publishing is turned off.',
+  'Reprise automatique après un redémarrage de l’appli': 'Resumed automatically after a restart of the app',
+  '{label} : la demande faite avant le redémarrage est introuvable sur GitHub. Cliquez sur « Relancer » pour la refaire.':
+    '{label}: the request made before the restart cannot be found on GitHub. Click “Retry” to make it again.',
+  'Publication de {repo} coupée {n} fois : « Relancer » pour continuer': 'Publishing of {repo} cut {n} times: “Retry” to go on',
+  'Publication de {repo} reprise après le redémarrage': 'Publishing of {repo} resumed after the restart',
+  'Publication {id} non reprise : {error}': 'Publishing {id} not resumed: {error}',
 
   // --- forum announcements (src/app/announce.js) ---
   'Nom déjà pris, rien n’a été lancé ni annoncé. {problems}': 'Name already taken, nothing was launched or announced. {problems}',

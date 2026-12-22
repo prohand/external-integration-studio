@@ -18,6 +18,7 @@ export default {
   désactivation: 'disabling',
   suppression: 'deletion',
   'Valeur « disabled » invalide.': 'Invalid “disabled” value.',
+  'Valeur « requireMfa » invalide.': 'Invalid “requireMfa” value.',
   'Vous ne pouvez pas supprimer votre propre compte.': 'You can’t delete your own account.',
   'Trop d’essais : réessayez dans {minutes} min.': 'Too many attempts: try again in {minutes} min.',
   'Mot de passe actuel incorrect.': 'Current password is wrong.',

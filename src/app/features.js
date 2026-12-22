@@ -13,7 +13,7 @@ import { withSource } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { log } from '../log.js';
 import { claudeMdWithFeatures, featuresRequestText } from '../launch/texts.js';
-import { MISS_MS, claudeRunsOf } from '../live/dev.js';
+import { MAX_FIX_REQUESTS, MISS_MS, claudeRunsOf } from '../live/dev.js';
 import { FINISH_TEXT, MANIFEST as FEATURES_MANIFEST, featuresPending, finishFeatures, readFeatures } from '../live/features.js';
 import { CLAUDE_WORKFLOW, trackingIssue } from '../live/import.js';
 import { ApiError } from '../web.js';
@@ -23,6 +23,9 @@ export function installFeatures(app) {
   const { alertOutcome, alertQuotas, alertTokens, announceUpdateBatches, config, db, ghFor, groupUpdates, openClaudePr, postClaudeMessage, publisher, realInteg, resolveOwner, router, runner, startPublication } = app;
   // Language of the texts written on GitHub (Réglages), read when the text is written.
   const githubLang = () => (db.state.settings?.githubLang === 'en' ? 'en' : 'fr');
+
+  /** An integration as it is now (its own copy, not one of the whole state), or null. */
+  const currentInteg = (id) => structuredClone(db.state.integrations.find((i) => i.id === id) ?? null);
 
   // --- scene triggers, scene actions and widgets (« Mes intégrations ») ---
   // Read from each repository's manifest (Claude's open pull request first).
@@ -124,7 +127,7 @@ export function installFeatures(app) {
     // first start, or an unreadable file: read from GitHub
   }
   async function saveFeatures() {
-    const entries = db.read().integrations
+    const entries = db.state.integrations
       .map((i) => [i.id, featuresCache.peek(`features:${i.id}`)])
       .filter(([, kept]) => kept)
       .map(([id, kept]) => [id, kept.value, kept.fetchedAt]);
@@ -195,7 +198,7 @@ export function installFeatures(app) {
     const worker = async () => {
       for (let id = queue.shift(); id; id = queue.shift()) {
         // Read again: « Claude sur le dépôt » may have changed just above.
-        const integ = db.read().integrations.find((i) => i.id === id);
+        const integ = currentInteg(id);
         if (integ) {
           try {
             const { stale: old, error } = await featuresOf(integ, { force, baseManifest: manifests.get(integ.id) });
@@ -273,7 +276,19 @@ export function installFeatures(app) {
   const FIRST_DEV = msg('Premier développement pas encore publié : Claude ajoute déjà déclencheurs, actions, widgets et langues (voir « Suivi »).');
   const firstDevelopment = (integ) => !integ.release && !integ.imported;
 
+  const asking = new Set(); // one request at a time per integration (two clicks, or a click and the queue)
+
   async function sendFeaturesRequest(integ) {
+    if (asking.has(integ.id)) throw new ApiError(409, msg('Demande à Claude déjà en cours d’envoi.'));
+    asking.add(integ.id);
+    try {
+      return await sendFeaturesRequestOnce(integ);
+    } finally {
+      asking.delete(integ.id);
+    }
+  }
+
+  async function sendFeaturesRequestOnce(integ) {
     if (!integ.claude) throw new ApiError(409, msg('Claude n’est pas activé sur ce dépôt (pas de claude.yml).'));
     // Launched here, not published: the first development already asks for them (no second request).
     if (firstDevelopment(integ)) throw new ApiError(409, FIRST_DEV);
@@ -308,7 +323,11 @@ export function installFeatures(app) {
     } catch (err) {
       claudeMd = msg('CLAUDE.md non mis à jour : {error}', { error: err.message });
     }
-    const posted = await postClaudeMessage(integ, featuresRequestText(value.missing, lang));
+    const posted = await postClaudeMessage(integ, featuresRequestText(value.missing, lang)).catch((err) => {
+      // An answer lost on the way back: Claude may have got the message.
+      err.maybePosted = !(err.rateLimit || err.retryAfter || err.notSent);
+      throw err;
+    });
     const request = { at: new Date().toISOString(), url: posted.url ?? null, missing: value.missing };
     await db.update((s) => {
       const target = s.integrations.find((i) => i.id === integ.id);
@@ -316,6 +335,8 @@ export function installFeatures(app) {
         target.featuresRequest = request;
         delete target.featuresQueued;
         delete target.featuresQueueError;
+        // What was seen of the previous request (« publiée »…) is not said of this one.
+        if (target.featuresFinish) delete target.featuresFinish.last;
       }
     });
     featuresCache.clear(`features:${integ.id}`);
@@ -360,6 +381,30 @@ export function installFeatures(app) {
     return { queued: state.filter((i) => i.featuresQueued).length, sent: state.filter((i) => !i.featuresQueued && !i.featuresQueueError).length };
   });
 
+  // Requests taken out of the queue before they are sent (the one being sent is left).
+  router.post('/api/features/queue/remove', async ({ body }) => {
+    const chosen = Array.isArray(body?.ids) ? body.ids.map(String) : [];
+    if (!chosen.length) throw new ApiError(400, msg('Aucune intégration choisie.'));
+    const ids = chosen.filter((id) => !asking.has(id));
+    for (const id of ids) asking.add(id); // the queue does not send them meanwhile
+    try {
+      const removed = await db.update((s) => {
+        const out = s.integrations.filter((i) => i.featuresQueued && ids.includes(i.id));
+        for (const integ of out) {
+          delete integ.featuresQueued;
+          // Out of its group of updates: the forum message of the others does not wait for it.
+          const batch = (s.updateBatches ?? []).find((b) => b.id === integ.updateBatchId && !b.done);
+          if (batch) batch.ids = batch.ids.filter((id) => id !== integ.id);
+          delete integ.updateBatchId;
+        }
+        return out.length;
+      });
+      return { removed };
+    } finally {
+      for (const id of ids) asking.delete(id);
+    }
+  });
+
   /** Is Claude busy for this subscription: a request sent recently whose run is not over. */
   async function subscriptionBusy(integrations) {
     const last = integrations
@@ -373,18 +418,26 @@ export function installFeatures(app) {
     return Boolean(run && run.status !== 'completed');
   }
 
+  /** Nothing was sent to Claude and GitHub may answer later (limit, network, GitHub down): the request stays in the queue. */
+  const sendLater = (err) =>
+    err.name === 'GitHubError' && !err.maybePosted && Boolean(err.rateLimit || err.retryAfter || !err.status || err.status >= 500);
+
   async function processFeaturesQueue() {
     const all = db.read().integrations.filter((i) => !i.simulate && i.repoCreated);
     const queued = all.filter((i) => i.featuresQueued).sort((a, b) => String(a.featuresQueued.at).localeCompare(String(b.featuresQueued.at)));
     const subs = [...new Set(queued.map(subscriptionOf))];
     for (const sub of subs) {
+      // Few GitHub calls left: wait for the reset (what a person clicks goes first).
+      if (ghFor(queued.find((i) => subscriptionOf(i) === sub).launchedBy?.id).lowQuota()) continue;
       if (await subscriptionBusy(all.filter((i) => subscriptionOf(i) === sub))) continue;
-      const next = queued.find((i) => subscriptionOf(i) === sub);
+      const next = currentInteg(queued.find((i) => subscriptionOf(i) === sub).id);
+      if (!next?.featuresQueued) continue; // sent by hand, or removed, meanwhile
       try {
         await sendFeaturesRequest(next);
       } catch (err) {
         // Claude busy on this repository, launch or publication running: tried again later.
         if (err.status === 409 && /travaille déjà|en cours/.test(err.message)) continue;
+        if (sendLater(err)) continue;
         await patchInteg(next.id, (target) => {
           delete target.featuresQueued;
           target.featuresQueueError = { at: new Date().toISOString(), message: err.message };
@@ -442,7 +495,8 @@ export function installFeatures(app) {
       target.featuresFinish = { ...result.memo, last, ...(followed && featuresPending(target) ? { follow: true } : {}) };
     });
     featuresCache.clear(`features:${integ.id}`);
-    await alertOutcome(integ, result.outcome === 'ci-failed' ? '' : result.outcome); // ci-failed here: already said to Claude, not given up
+    // ci-failed: said to Claude, an alert only once the app has given up (as in the automatic end).
+    await alertOutcome(integ, result.outcome === 'ci-failed' && (result.memo.fixAsks ?? 0) < MAX_FIX_REQUESTS ? '' : result.outcome);
     return last;
   }
 
@@ -462,8 +516,10 @@ export function installFeatures(app) {
       return this.queueing;
     },
     async follow() {
-      for (const integ of db.read().integrations) {
-        if (!integ.featuresFinish?.follow || integ.simulate) continue;
+      // Each one as it is now: a pass over many lasts minutes.
+      for (const id of db.state.integrations.filter((i) => i.featuresFinish?.follow && !i.simulate).map((i) => i.id)) {
+        const integ = currentInteg(id);
+        if (!integ?.featuresFinish?.follow) continue;
         if (!featuresPending(integ)) {
           await patchInteg(integ.id, (t) => {
             if (t.featuresFinish) delete t.featuresFinish.follow;
@@ -510,7 +566,8 @@ export function installFeatures(app) {
     await groupUpdates(list.map((i) => i.id));
     const results = [];
     for (const id of ids) {
-      const integ = db.read().integrations.find((i) => i.id === id);
+      const integ = currentInteg(id);
+      if (!integ) continue; // removed meanwhile
       if (runner.active.has(id)) {
         results.push({ id, displayName: integ.displayName, outcome: 'error', text: msg('Lancement en cours : attendez la fin.') });
         continue;

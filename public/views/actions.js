@@ -3,7 +3,7 @@
 // behind the reference (the reference repository of Réglages, else the template).
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, extLink, h, isLoggedOut, notify, notifyError } from '../ui.js';
+import { api, ask, errorBox, extLink, h, hold, isLoggedOut, keyed, notify, notifyError, release } from '../ui.js';
 import { mine } from './mine-list.js';
 import { updateTodo } from './mine.js';
 import { t, tn, tParts, ts } from '../i18n.js';
@@ -40,12 +40,11 @@ export async function updateActions(items, button) {
     { ok: n > 1 ? t('Ouvrir les {n}', { n }) : t('Ouvrir la pull request') },
   );
   if (!sure) return;
-  const label = button?.textContent;
-  if (button) button.disabled = true;
+  hold(button);
   const results = [];
   try {
     for (let at = 0; at < n; at += PACK) {
-      if (button) button.textContent = `${Math.min(at + PACK, n)} / ${n}…`;
+      hold(button, `${Math.min(at + PACK, n)} / ${n}…`);
       const done = await api('actions-drift/update', { method: 'POST', body: { ids: items.slice(at, at + PACK).map((i) => i.id) } });
       if (done.simulated) {
         notify(t('Mode simulation : rien n’a été modifié sur GitHub.'), { tone: 'warn' });
@@ -63,11 +62,8 @@ export async function updateActions(items, button) {
       { tone: results.some((r) => r.status === 'error') ? 'warn' : 'ok', title: tn(opened, '{n} pull request ouverte', '{n} pull requests ouvertes') },
     );
   }
-  if (button) {
-    button.disabled = false;
-    button.textContent = label;
-  }
   await loadActions();
+  release(button);
 }
 
 /** The detail under « À faire »: each repository with what is behind. */
@@ -100,9 +96,9 @@ export function renderActions(list) {
             h('span', { class: 'muted small' }, ` ${item.repo} · ${item.changes.map((c) => `${c.action} ${c.from} → ${c.to}`).join(', ')}`)),
           item.pr
             ? extLink(item.pr.url, `Pull request #${item.pr.number}`)
-            : h('button', { class: 'button small', type: 'button', onclick: (e) => updateActions([item], e.currentTarget) }, t('Ouvrir la PR'))))),
+            : keyed(`actions:${item.id}`, h('button', { class: 'button small', type: 'button', onclick: (e) => updateActions([item], e.currentTarget) }, t('Ouvrir la PR')))))),
       todo.length > 1
-        ? h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => updateActions(todo, e.currentTarget) }, t('Ouvrir les {n} pull requests', { n: todo.length }))
+        ? keyed('actions:all', h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => updateActions(todo, e.currentTarget) }, t('Ouvrir les {n} pull requests', { n: todo.length })))
         : null,
     ),
   );

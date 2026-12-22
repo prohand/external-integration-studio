@@ -44,6 +44,35 @@ export function localDay(date = new Date()) {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
 }
 
+/**
+ * A state read from a backup, made quiet: what it was about to do on GitHub is not started
+ * again days later. Planned batches are cancelled (as « Annuler le lot »), a batch cut in
+ * the middle is over, the queued « Demander à Claude » and followed « Terminer » are dropped.
+ */
+export function settleRestored(state, now = new Date().toISOString()) {
+  const neverStarted = (integ) => Object.values(integ.steps ?? {}).every((step) => step.status === 'todo');
+  const forgotten = new Set();
+  for (const batch of state.batches ?? []) {
+    if (batch.status === 'scheduled') {
+      for (const id of batch.ids ?? []) forgotten.add(id);
+      Object.assign(batch, { status: 'cancelled', finishedAt: now });
+    } else if (batch.status === 'running') Object.assign(batch, { status: 'done', finishedAt: now });
+  }
+  state.integrations = (state.integrations ?? []).filter((i) => !(forgotten.has(i.id) && neverStarted(i)));
+  state.reservations = (state.reservations ?? []).filter((r) => !forgotten.has(r.integrationId));
+  for (const integ of state.integrations) {
+    delete integ.featuresQueued;
+    if (integ.featuresFinish) delete integ.featuresFinish.follow;
+    // Not taken for a publication cut by a restart, which goes on by itself at startup.
+    for (const step of Object.values(integ.publishSteps ?? {})) {
+      if (step.status !== 'running') continue;
+      step.status = 'error';
+      step.message = msg('Interrompue par un redémarrage de l’appli : relancez-la.');
+    }
+  }
+  return state;
+}
+
 export class Backups {
   constructor({ dataDir, keep = 14, now = () => new Date() }) {
     this.source = join(dataDir, 'state.json');
@@ -72,6 +101,16 @@ export class Backups {
       out.push({ name, kind, day: (NAME.exec(name) ?? SAFETY.exec(name))[1], size: info.size, at: new Date(info.mtimeMs).toISOString() });
     }
     return out.sort((a, b) => b.at.localeCompare(a.at) || b.name.localeCompare(a.name));
+  }
+
+  /** The file of the backup `name`, as it is on disk (compressed): to keep it elsewhere. */
+  async file(name) {
+    if (!NAME.test(String(name)) && !SAFETY.test(String(name))) throw new Error(msg('Nom de sauvegarde inconnu.'));
+    try {
+      return await readFile(join(this.dir, name));
+    } catch (err) {
+      throw new Error(err.code === 'ENOENT' ? msg('Sauvegarde {name} introuvable.', { name }) : msg('Sauvegarde {name} illisible ({error}).', { name, error: err.message }));
+    }
   }
 
   /** The state kept in the backup `name`. Throws (in French) when it is not a backup of the app. */

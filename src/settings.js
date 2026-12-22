@@ -106,12 +106,18 @@ export function parseTopics(value) {
     .filter(Boolean);
 }
 
+export const AUTO_PUBLISH_MODES = ['merge', 'publish', 'off'];
+
+/** End of development of an integration: its own choice (« Fin du développement » of its page), else the one of Réglages. */
+export const autoPublishMode = (settings, integ) =>
+  AUTO_PUBLISH_MODES.includes(integ?.autoPublish) ? integ.autoPublish : (settings?.autoPublish ?? DEFAULT_SETTINGS.autoPublish);
+
 /** Validates a settings update. Secrets: string = set, null = clear, undefined = keep. */
 export function validateSettingsUpdate(body) {
   const settings = {};
   const secrets = {};
   if (body.owner !== undefined) {
-    const owner = String(body.owner).trim();
+    const owner = String(body.owner ?? '').trim();
     if (owner && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) {
       throw new ApiError(400, msg('Compte ou organisation GitHub invalide.'));
     }
@@ -149,7 +155,7 @@ export function validateSettingsUpdate(body) {
     settings.claudeEffort = effort;
   }
   if (body.autoPublish !== undefined) {
-    if (!['merge', 'publish', 'off'].includes(body.autoPublish)) throw new ApiError(400, msg('Fin du développement : valeur inconnue.'));
+    if (!AUTO_PUBLISH_MODES.includes(body.autoPublish)) throw new ApiError(400, msg('Fin du développement : valeur inconnue.'));
     settings.autoPublish = body.autoPublish;
   }
   if (body.forumAnnounce !== undefined) {
@@ -235,6 +241,6 @@ export async function saveSettings(db, body) {
       }
     }
   });
-  setLogLang(db.read().settings?.serverLang);
-  return publicSettings(db.read());
+  setLogLang(db.state.settings?.serverLang);
+  return publicSettings(db.state);
 }

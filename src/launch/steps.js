@@ -26,20 +26,21 @@ const sim = (ctx, message) => (ctx.dryRun ? msg('Simulation : {message}', { mess
 
 /**
  * Repository options and CI source: config/repo-settings.json, or the reference
- * repository chosen at launch (read once per run, notes logged once).
+ * repository chosen at launch (read once per run, notes logged once: `ctx.shared`
+ * goes from one step to the next).
  */
 async function effective(ctx) {
   const name = ctx.integ.referenceRepo;
   if (!name) return { settings: ctx.repoSettings, source: 'config/repo-settings.json', ref: null };
-  ctx.reference ??= readReference(ctx.gh, name).then((ref) => {
+  ctx.shared.reference ??= readReference(ctx.gh, name).then((ref) => {
     for (const note of ref.notes) ctx.log(msg('Dépôt de référence : {note}', { note }));
     return ref;
   });
   let ref;
   try {
-    ref = await ctx.reference;
+    ref = await ctx.shared.reference;
   } catch (err) {
-    ctx.reference = null; // read again on retry
+    ctx.shared.reference = null; // read again by the next step
     throw err;
   }
   return { settings: mergeSettings(ctx.repoSettings, ref), source: msg('dépôt de référence {repo}', { repo: name }), ref };
@@ -120,11 +121,12 @@ async function copyTemplateWithGitData(ctx, template, { create = true } = {}) {
   if (create) {
     const owner = await gh.get(`/users/${integ.owner}`);
     const createPath = owner.type === 'Organization' ? `/orgs/${integ.owner}/repos` : '/user/repos';
-    await markRepoPending(ctx, 'copy');
-    const { data: repo } = await gh.post(
-      createPath,
-      { name: integ.repoName, description: integ.description.en, private: false, auto_init: true },
-      { simulate: () => ({ html_url: repoUrl(integ), default_branch: 'main' }) },
+    const { data: repo } = await askForRepo(ctx, 'copy', () =>
+      gh.post(
+        createPath,
+        { name: integ.repoName, description: integ.description.en, private: false, auto_init: true },
+        { simulate: () => ({ html_url: repoUrl(integ), default_branch: 'main' }) },
+      ),
     );
     integ.defaultBranch = repo.default_branch || 'main';
     if (ctx.dryRun) return;
@@ -154,13 +156,25 @@ async function copyTemplateWithGitData(ctx, template, { create = true } = {}) {
 }
 
 /**
- * Said (and saved) just before asking GitHub to create the repository: when the answer
- * is lost (timeout, restart), « Relancer » knows the repository there is this one.
+ * Asks GitHub to create the repository. Said (and saved) just before: when the answer is
+ * lost (timeout, restart), « Relancer » knows the repository there is this one. Refused by
+ * GitHub (4xx): nothing was created, a repository found there later is someone's own.
  */
-async function markRepoPending(ctx, mode) {
-  if (ctx.dryRun) return;
-  ctx.integ.repoPending = { at: new Date().toISOString(), mode };
+async function askForRepo(ctx, mode, send) {
+  if (ctx.dryRun) return send();
+  const { integ } = ctx;
+  const before = integ.repoPending ?? null; // an earlier answer lost: still not known
+  integ.repoPending = { at: new Date().toISOString(), mode };
   await ctx.saveInteg();
+  try {
+    return await send();
+  } catch (err) {
+    if (err.status >= 400 && err.status < 500) {
+      integ.repoPending = before;
+      await ctx.saveInteg();
+    }
+    throw err;
+  }
 }
 
 async function stepCreateRepo(ctx) {
@@ -196,17 +210,18 @@ async function stepCreateRepo(ctx) {
   integ.templateBranch = template.default_branch;
 
   if (template.is_template) {
-    await markRepoPending(ctx, 'generate');
-    const { data } = await gh.post(
-      `${t}/generate`,
-      {
-        owner: integ.owner,
-        name: integ.repoName,
-        description: integ.description.en,
-        include_all_branches: false,
-        private: false,
-      },
-      { simulate: () => ({ html_url: repoUrl(integ), default_branch: template.default_branch }) },
+    const { data } = await askForRepo(ctx, 'generate', () =>
+      gh.post(
+        `${t}/generate`,
+        {
+          owner: integ.owner,
+          name: integ.repoName,
+          description: integ.description.en,
+          include_all_branches: false,
+          private: false,
+        },
+        { simulate: () => ({ html_url: repoUrl(integ), default_branch: template.default_branch }) },
+      ),
     );
     integ.defaultBranch = data.default_branch || template.default_branch;
     ctx.log(msg('Dépôt généré depuis le modèle {template}', { template: `${ctx.template.owner}/${ctx.template.repo}` }));
@@ -556,6 +571,7 @@ async function stepClaudeSecret(ctx) {
 
 async function stepForumBatch(ctx) {
   const { integ } = ctx;
+  if (integ.forum?.announced?.queued) return { message: msg('Déjà envoyée au forum (message en attente de validation par un modérateur).') };
   if (integ.forum?.announced) {
     return { message: msg('Déjà annoncée sur le forum (message n° {post}).', { post: integ.forum.announced.postNumber }) };
   }
@@ -577,7 +593,10 @@ async function stepTrackingIssue(ctx) {
     const { status } = await gh.request('GET', `${repoPath(integ)}/issues/${integ.issueNumber}`, { allow: [404] });
     if (status === 200) return { message: msg('Issue déjà créée : #{number}', { number: integ.issueNumber }) };
   }
-  const claude = Boolean(integ.claude && ctx.secrets.claudeToken);
+  const wanted = Boolean(integ.claude && ctx.secrets.claudeToken);
+  // Its secret not saved (permission missing…): calling Claude now would only make a failed run.
+  const noSecret = wanted && ['warning', 'error'].includes(integ.steps?.['claude-secret']?.status);
+  const claude = wanted && !noSecret;
   const lang = githubLang(ctx);
   // Retry after a timeout or a restart: the issue may have been created all the same
   // (and @claude already called). Taken back instead of posting a second one.
@@ -603,6 +622,12 @@ async function stepTrackingIssue(ctx) {
   if (!ctx.dryRun) integ.issueNumber = data.number;
   integ.links = { ...integ.links, issue: data.html_url };
   const vars = { number: data.number };
+  if (noSecret) {
+    return {
+      status: 'warning',
+      message: msg('Issue #{number} créée sans appeler Claude : son secret n’est pas enregistré. Relancez l’étape « Secret Claude », puis écrivez-lui de développer l’intégration (onglet « Développement »).', vars),
+    };
+  }
   let message;
   if (ctx.dryRun) {
     message = claude ? msg('Simulation : issue #{number} créée, Claude est sollicité (@claude).', vars) : msg('Simulation : issue #{number} créée.', vars);

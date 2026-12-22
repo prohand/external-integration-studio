@@ -20,8 +20,17 @@ export const isLoggedOut = () => document.body.classList.contains('logged-out');
 // never draws over the current one.
 let navCount = 0;
 export const navId = () => navCount;
+let unsaved = null; // of the page shown: () => true while leaving it would lose what was typed
+/** The page shown says when it holds something not saved (null: nothing to say). */
+export const guardLeave = (fn) => { unsaved = fn; };
+export const hasUnsaved = () => Boolean(unsaved?.());
+/** Before leaving the page: true at once when nothing would be lost, else asked. */
+export const leaveOk = async () => !hasUnsaved()
+  || ask(t('Quitter cette page ? Les modifications non enregistrées seront perdues.'), { ok: t('Quitter'), cancel: t('Rester'), danger: true, title: t('Modifications non enregistrées') });
+
 let headingWanted = false; // a new page: its title gets the focus once drawn
 export function newNav() {
+  unsaved = null; // the page that had something unsaved is left
   navCount += 1;
   headingWanted = true;
   return navCount;
@@ -62,8 +71,9 @@ export function extLink(href, label) {
   return h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label);
 }
 
-export async function api(path, { method = 'GET', body } = {}) {
-  const response = await fetch(`api/${path}`, {
+/** The answer of the server, whatever it holds; an error (as api() throws it) when it refuses. */
+async function request(path, { method = 'GET', body } = {}) {
+  const init = {
     method,
     headers: {
       accept: 'application/json',
@@ -71,32 +81,128 @@ export async function api(path, { method = 'GET', body } = {}) {
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+  };
+  // No answer at all (no `status` on the error): said in the language of the page, not of the browser.
+  const response = await fetch(`api/${path}`, init).catch(() => {
+    throw new Error(t('Serveur injoignable : vérifiez la connexion, puis réessayez.'));
   });
+  if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
   const loggedOut = response.status === 401 && data.details?.login;
   if (loggedOut) onLoggedOut();
-  if (!response.ok) {
-    // The message of the server, in the language of the page; `raw`: as written (French).
-    const error = new Error(data.error ? ts(data.error) : t('Erreur {status}', { status: response.status }));
-    error.raw = data.error ?? '';
-    error.details = data.details;
-    error.status = response.status;
-    if (loggedOut) error.loggedOut = true; // the login page is shown: nothing more to draw
-    throw error;
-  }
-  return data;
+  // The message of the server, in the language of the page; `raw`: as written (French).
+  const error = new Error(data.error ? ts(data.error) : t('Erreur {status}', { status: response.status }));
+  error.raw = data.error ?? '';
+  error.details = data.details;
+  error.status = response.status;
+  if (loggedOut) error.loggedOut = true; // the login page is shown: nothing more to draw
+  throw error;
+}
+
+export async function api(path, options) {
+  return (await request(path, options)).json().catch(() => ({}));
+}
+
+/** A file made by the server, saved by the browser under `name`. */
+export async function downloadFile(path, name, options) {
+  const blob = await (await request(path, options)).blob().catch(() => {
+    throw new Error(t('Serveur injoignable : vérifiez la connexion, puis réessayez.'));
+  });
+  const url = URL.createObjectURL(blob);
+  const link = h('a', { download: name, hidden: true });
+  link.href = url; // h() only takes http(s) links
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000); // the browser may still be reading it
 }
 
 export function formatDate(iso) {
   return new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
 }
 
+/** Copies a text; false when the browser refuses (no clipboard over plain HTTP: the older command is tried). */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const back = document.activeElement;
+    const area = h('textarea', { class: 'visually-hidden', readonly: true, 'aria-hidden': 'true' });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    let done = false;
+    try {
+      done = document.execCommand('copy');
+    } catch {
+      /* not supported either */
+    }
+    area.remove();
+    back?.focus({ preventScroll: true });
+    return done;
+  }
+}
+
+// --- buttons redrawn while their action runs ----------------------------------------
+
+const running = new Map(); // key of a button -> its text while its action runs (null: unchanged)
+const before = new WeakMap(); // button -> { nodes, disabled } before its action
+
+function showRunning(button, text) {
+  if (!before.has(button)) before.set(button, { nodes: [...button.childNodes], disabled: button.disabled });
+  button.disabled = true;
+  if (text) button.textContent = text;
+}
+
+const twins = (button) => (button.dataset.key ? new Set([button, ...document.querySelectorAll(`[data-key="${CSS.escape(button.dataset.key)}"]`)]) : [button]);
+
+/**
+ * Names a control: a redraw gives the focus back to the new one (keepFocus), and a
+ * button drawn again while its action runs (hold) stays disabled, with its progress.
+ */
+export function keyed(key, el) {
+  el.dataset.key = key;
+  if (running.has(key)) showRunning(el, running.get(key));
+  return el;
+}
+
+/** The action of a button starts, or goes on: disabled, `text` shown instead of its own. */
+export function hold(button, text = null) {
+  if (!button) return;
+  if (button.dataset.key) running.set(button.dataset.key, text);
+  for (const b of twins(button)) showRunning(b, text);
+}
+
+/** The action of a button is over. */
+export function release(button) {
+  if (!button) return;
+  if (button.dataset.key) running.delete(button.dataset.key);
+  for (const b of twins(button)) {
+    const was = before.get(b);
+    if (!was) continue;
+    b.disabled = was.disabled;
+    b.replaceChildren(...was.nodes);
+    before.delete(b);
+  }
+}
+
+/** Finds a control (keyed) or a link of the page again after a redraw: selector and rank. */
+function placeOf(el) {
+  const selector = el?.dataset?.key
+    ? `[data-key="${CSS.escape(el.dataset.key)}"]`
+    : el?.tagName === 'A' && el.hasAttribute('href') ? `#view a[href="${CSS.escape(el.getAttribute('href'))}"]` : null;
+  return selector && { selector, rank: [...document.querySelectorAll(selector)].indexOf(el) };
+}
+
 /**
  * Runs a redraw, then gives the focus back to the field that had it (caret included)
- * when that field is still on the page: moved by the redraw, not rebuilt.
+ * when that field is still on the page: moved by the redraw, not rebuilt. A control
+ * rebuilt (keyed, or a link): the focus goes to the new one.
  */
 export function keepFocus(redraw) {
   const active = document.activeElement;
+  const place = placeOf(active);
   let range = null;
   try {
     if (typeof active?.selectionStart === 'number') range = [active.selectionStart, active.selectionEnd, active.selectionDirection];
@@ -105,7 +211,12 @@ export function keepFocus(redraw) {
   }
   const scroll = active?.scrollTop;
   redraw();
-  if (!active || active === document.body || !active.isConnected || document.activeElement === active) return;
+  if (!active || active === document.body || document.activeElement === active) return;
+  if (!active.isConnected) {
+    // Nothing else took the focus meanwhile.
+    if (place && document.activeElement === document.body) document.querySelectorAll(place.selector)[place.rank]?.focus({ preventScroll: true });
+    return;
+  }
   active.focus({ preventScroll: true });
   try {
     if (range) active.setSelectionRange(...range);

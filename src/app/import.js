@@ -24,7 +24,7 @@ export function installImport(app) {
   // --- « Importer des dépôts existants »: Gladys integrations not launched from this app ---
   const IMPORT_BATCH = 50;
   const importCache = new Cache(10 * 60_000);
-  const knownRepos = () => new Set(db.read().integrations.filter((i) => !i.simulate).map((i) => `${i.owner}/${i.repoName}`.toLowerCase()));
+  const knownRepos = () => new Set(db.state.integrations.filter((i) => !i.simulate).map((i) => `${i.owner}/${i.repoName}`.toLowerCase()));
 
   const needGithubToken = (who) => {
     if (!githubTokenFor(who.user.id)) throw new ApiError(400, msg('Aucun jeton GitHub : collez le vôtre dans « Mon compte », ou un jeton commun dans « Réglages ».'));
@@ -48,7 +48,7 @@ export function installImport(app) {
     // Imported since: no longer offered.
     const known = knownRepos();
     // Removed from the list on purpose: still offered, but not checked.
-    const removed = new Set(db.read().removedRepos ?? []);
+    const removed = new Set(db.state.removedRepos ?? []);
     const candidates = value.candidates
       .filter((c) => !known.has(`${c.owner}/${c.repoName}`.toLowerCase()))
       .map((c) => (removed.has(`${c.owner}/${c.repoName}`.toLowerCase()) ? { ...c, removed: true } : c));
@@ -142,6 +142,9 @@ export function installImport(app) {
     return { ok: true };
   });
 
+  const REPO_NAME = /^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/; // owner/name, as GitHub allows them
+  const importing = new Set(); // "owner/repo" (lower case): the same one asked twice at once is imported once
+
   router.post('/api/import', async ({ body, auth: who }) => {
     const repos = Array.isArray(body?.repos) ? body.repos.map(String) : [];
     if (!repos.length) throw new ApiError(400, msg('Aucun dépôt choisi.'));
@@ -156,7 +159,7 @@ export function installImport(app) {
       let stopped = gh.exhausted()?.message ?? null;
       // Manifest and claude.yml of every repository of the batch, read together
       // (1 GraphQL call instead of 2 REST calls per repository).
-      const todo = stopped ? [] : repos.filter((full) => /^[^/]+\/[^/]+$/.test(full) && !knownRepos().has(full.toLowerCase()));
+      const todo = stopped ? [] : repos.filter((full) => REPO_NAME.test(full) && !knownRepos().has(full.toLowerCase()));
       const files = todo.flatMap((full) => {
         const [owner, repo] = full.split('/');
         return [FEATURES_MANIFEST, CLAUDE_WORKFLOW].map((path) => ({ owner, repo, path, ref: 'HEAD' }));
@@ -165,7 +168,7 @@ export function installImport(app) {
       const knownFiles = new Map(todo.map((full, n) => [full, { manifest: texts[2 * n], claudeYml: texts[2 * n + 1] }]));
       for (const full of repos) {
         const [owner, repoName] = full.split('/');
-        if (!owner || !repoName) {
+        if (!REPO_NAME.test(full)) {
           results.push({ repo: full, status: 'error', message: msg('nom de dépôt invalide') });
           continue;
         }
@@ -177,6 +180,11 @@ export function installImport(app) {
           results.push({ repo: full, status: 'skipped', message: msg('déjà dans « Mes intégrations »') });
           continue;
         }
+        if (importing.has(full.toLowerCase())) {
+          results.push({ repo: full, status: 'skipped', message: msg('import déjà commencé') });
+          continue;
+        }
+        importing.add(full.toLowerCase());
         try {
           const fields = await importFields(gh, owner, repoName, { known: knownFiles.get(full), lang: githubLang() });
           // Claude's secret: only when asked (the repository may use someone else's subscription).
@@ -217,6 +225,8 @@ export function installImport(app) {
         } catch (err) {
           results.push({ repo: full, status: 'error', message: err.message });
           if (err.rateLimit || err.retryAfter) stopped = err.message;
+        } finally {
+          importing.delete(full.toLowerCase());
         }
       }
       return { results, stopped };

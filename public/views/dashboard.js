@@ -450,13 +450,27 @@ function renderBatchBar() {
   if (!host) return;
   const n = state.selection.size;
   if (!n) {
+    // An empty batch: the next one starts from the default choices.
+    state.batchAnnounce = undefined;
+    state.batchClaude = undefined;
     host.replaceChildren();
     return;
   }
   const s = state.status;
   const simulated = s.dryRun || !s.realLaunch;
-  const announce = h('input', { type: 'checkbox', checked: !simulated && s.forumAnnounce !== 'manual', disabled: simulated });
-  const claude = h('input', { type: 'checkbox', checked: s.claudeTokenSet, disabled: !s.claudeTokenSet });
+  // Drawn again at each idea chosen: what the person ticked or unticked is kept.
+  const announce = h('input', {
+    type: 'checkbox',
+    checked: !simulated && (state.batchAnnounce ?? s.forumAnnounce !== 'manual'),
+    disabled: simulated,
+    onchange: (e) => { state.batchAnnounce = e.target.checked; },
+  });
+  const claude = h('input', {
+    type: 'checkbox',
+    checked: s.claudeTokenSet && (state.batchClaude ?? true),
+    disabled: !s.claudeTokenSet,
+    onchange: (e) => { state.batchClaude = e.target.checked; },
+  });
   // « Démarrer à »: empty = now. The time of this device, sent as a date the server understands.
   const pad = (n) => String(n).padStart(2, '0');
   const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;

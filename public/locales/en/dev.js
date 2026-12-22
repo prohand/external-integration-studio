@@ -42,7 +42,9 @@ export default {
     'Waiting for you to merge the pull request (“publish on merge” mode).',
   'Rien à faire pour l’instant : pas encore de branche ni de pull request de Claude.':
     'Nothing to do for now: no branch or pull request from Claude yet.',
-  'Fin du développement manuelle (Réglages).': 'Manual end of development (Settings).',
+  'Fin du développement à la main : rien n’est fusionné ni publié tout seul.': 'End of development by hand: nothing is merged or published by itself.',
+  'Pull request en conflit avec la branche principale : Claude s’en occupe.': 'Pull request in conflict with the default branch: Claude is on it.',
+  'Pull request toujours en conflit après les demandes à Claude : à régler à la main. Rien n’est fusionné.': 'Pull request still in conflict after the requests to Claude: to solve by hand. Nothing is merged.',
   déclencheurs: 'triggers',
   'actions de scène': 'scene actions',
   widgets: 'widgets',
@@ -353,4 +355,18 @@ export default {
   'Ajoute des tests': 'Add tests',
   'Fais plus simple': 'Make it simpler',
   'Arrête-toi là et ouvre la PR': 'Stop here and open the PR',
+
+  // « Fin du développement » of one integration
+  'Tout automatique': 'Fully automatic',
+  'Publier une fois fusionnée': 'Publish once merged',
+  'À la main': 'By hand',
+  'Fin du développement :': 'End of development:',
+  'dépôt d’un autre compte, rien n’y est automatique. L’appli ne fusionne et ne publie rien toute seule.':
+    'repository of another account, nothing is automatic there. The app merges and publishes nothing by itself.',
+  'Comme dans Réglages': 'As in Settings',
+  'Comme dans Réglages ({mode})': 'As in Settings ({mode})',
+  'Fin du développement enregistrée.': 'End of development saved.',
+  'Fin du développement de cette intégration': 'End of development of this integration',
+  'Tout automatique : fusion quand la CI est verte, puis publication. Publier une fois fusionnée : vous fusionnez, l’appli publie. À la main : rien n’est fait tout seul.':
+    'Fully automatic: merged when the CI is green, then published. Publish once merged: you merge, the app publishes. By hand: nothing is done by itself.',
 };

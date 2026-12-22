@@ -193,6 +193,7 @@ export default {
   'Message « Je prends : » posté sur le forum avant les lancements, pour {integrations} : {link}':
     '“Je prends :” (I’ll take it) post published on the forum before the launches, for {integrations}: {link}',
   'message n° {number}': 'post #{number}',
+  'en attente de validation par un modérateur': 'waiting for a moderator’s approval',
   'Alertes de sécurité à activer à la main (Watch → Custom → Security alerts) sur {repos} du lot : la liste est dans {link}.':
     'Security alerts to turn on by hand (Watch → Custom → Security alerts) on {repos} of the batch: the list is in {link}.',
   '{n} dépôt': '{n} repository',
@@ -245,4 +246,21 @@ export default {
     'Then the automatic finish (Settings → Automation) follows each request every 10 minutes: pull request, CI, merge, new version; if it is turned off, “Finish” moves it forward. This list updates by itself.',
   'en file depuis le {date}': 'queued since {date}',
   'envoyée le {date}': 'sent on {date}',
+  'Pull request, conflit': 'Pull request, conflict',
+  'conflit avec la branche principale : Claude s’en occupe': 'conflict with the default branch: Claude is on it',
+  Conflit: 'Conflict',
+  'toujours là après les demandes à Claude : à régler à la main': 'still there after the requests to Claude: to solve by hand',
+
+  'dépôt d’un autre compte, rien d’automatique : « Terminer » quand Claude a fini': 'repository of another account, nothing automatic: “Finish” once Claude is done',
+  'fin du développement à la main : « Terminer » quand Claude a fini': 'end of development by hand: “Finish” once Claude is done',
+
+  // « Retirer de la file »
+  'Retirer {n} demande de la file ? Elle n’est pas envoyée à Claude.': 'Remove {n} request from the queue? It is not sent to Claude.',
+  'Retirer {n} demandes de la file ? Elles ne sont pas envoyées à Claude.': 'Remove {n} requests from the queue? They are not sent to Claude.',
+  'Vider la file': 'Empty the queue',
+  '{n} demande retirée de la file.': '{n} request removed from the queue.',
+  '{n} demandes retirées de la file.': '{n} requests removed from the queue.',
+  'Rien à retirer : la demande est déjà partie.': 'Nothing to remove: the request has already been sent.',
+  'La demande n’est pas encore partie : elle est oubliée, rien n’est envoyé à Claude': 'The request has not been sent yet: it is forgotten, nothing is sent to Claude',
+  'Retirer de la file': 'Remove from the queue',
 };

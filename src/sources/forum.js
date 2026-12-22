@@ -210,7 +210,10 @@ export async function appendToLastPost(config, auth, { topicId, raw, username })
   };
 }
 
-/** Replies in a topic with the user's key. Returns { postNumber, url }. */
+/**
+ * Replies in a topic with the user's key. Returns { postNumber, url }, or
+ * { postNumber: null, url, queued: true } when a moderator must accept the post first.
+ */
 export async function createPost(config, auth, { topicId, raw }) {
   const response = await httpRequest(`${config.forumUrl}/posts.json`, {
     method: 'POST',
@@ -223,6 +226,8 @@ export async function createPost(config, auth, { topicId, raw }) {
     const reason = Array.isArray(data?.errors) ? data.errors.join(', ') : msg('réponse {status}', { status: response.status });
     throw new Error(msg('Le forum a refusé le message : {reason}', { reason }));
   }
+  // New accounts: the post waits for a moderator, it has no number yet.
+  if (data.action === 'enqueued') return { postNumber: null, url: `${config.forumUrl}/t/${topicId}`, queued: true };
   return {
     postNumber: data.post_number,
     url: `${config.forumUrl}/t/${data.topic_slug ?? 'topic'}/${data.topic_id ?? topicId}/${data.post_number}`,

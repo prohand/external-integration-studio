@@ -34,6 +34,7 @@ export default {
   'clics et divers': 'clicks and other',
   'GitHub injoignable ({reason})': 'GitHub unreachable ({reason})',
   'Accès refusé par l’appli : appel par identifiant de dépôt non autorisé.': 'Access refused by the app: calls by repository ID are not allowed.',
+  'Accès refusé par l’appli : adresse GitHub invalide.': 'Access refused by the app: invalid GitHub address.',
   'Accès refusé par l’appli : seuls les dépôts gladys-… sont autorisés ({repo}).': 'Access refused by the app: only gladys-… repositories are allowed ({repo}).',
   'Jeton GitHub refusé (absent, expiré ou révoqué).': 'GitHub token refused (missing, expired or revoked).',
   'GitHub a répondu {status} à {method} {path} : {reply} ({details})': 'GitHub answered {status} to {method} {path}: {reply} ({details})',

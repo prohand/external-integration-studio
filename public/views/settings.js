@@ -2,8 +2,8 @@
 // Settings page.
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, field, formatDate, h, loading, navId, notify, pageHead, setView, statTiles } from '../ui.js';
-import { authDisabled, claudeGenerator, claudeTester, isAdmin } from '../auth.js';
+import { api, ask, downloadFile, errorBox, field, formatDate, guardLeave, h, loading, navId, notify, notifyError, pageHead, setView, statTiles } from '../ui.js';
+import { authDisabled, claudeGenerator, claudeTester, isAdmin, withPassword } from '../auth.js';
 import { forumAccount } from '../forum-account.js';
 import { pushSection } from '../push.js';
 import { renderChecks, state } from './shared.js';
@@ -14,12 +14,16 @@ import { locale, t, tn, tParts, ts } from '../i18n.js';
 // --- settings ------------------------------------------------------------------------------
 
 function secretField(label, name, isSet, hint, values) {
+  const kept = isSet ? t('Réglé : laissez vide pour le garder') : t('Non réglé');
   const input = h('input', {
     type: 'password',
     autocomplete: 'off',
-    placeholder: isSet ? t('Réglé : laissez vide pour le garder') : t('Non réglé'),
+    placeholder: kept,
     oninput: (e) => {
-      values[name] = e.target.value;
+      // Typed then erased: nothing sent (the server clears an empty secret; « Effacer » asks for that).
+      if (e.target.value) values[name] = e.target.value;
+      else delete values[name];
+      input.placeholder = kept;
     },
   });
   const clear = h(
@@ -164,12 +168,12 @@ function githubPanel(s) {
 /** « expire dans 3 jours », for a tile. */
 export function expiryLabel(view) {
   if (!view) return null;
-  if (new Date(view.expiresAt).getTime() <= Date.now()) return t('expiré');
+  if (view.days < 0 || new Date(view.expiresAt).getTime() <= Date.now()) return t('expiré');
   return view.days < 1 ? t('expire aujourd’hui') : tn(view.days, 'expire dans {n} jour', 'expire dans {n} jours');
 }
 
 /** « Sauvegardes »: the copies of state.json kept on the server, each with « Restaurer ». */
-function backupsPanel() {
+function backupsPanel(nav) {
   const host = h('div', {}, loading());
   const size = (bytes) => (bytes >= 1024 * 1024 ? t('{size} Mo', { size: (bytes / 1024 / 1024).toFixed(1) }) : t('{size} Ko', { size: Math.max(1, Math.round(bytes / 1024)) }));
   const draw = async () => {
@@ -200,11 +204,21 @@ function backupsPanel() {
         ), { tone: 'ok', sticky: true });
         state.status = await api('status').catch(() => state.status);
         state.dashboard = null;
-        showSettings();
+        if (nav === navId()) showSettings();
       } catch (err) {
         notify(err.message, { tone: 'error' });
         button.disabled = false;
       }
+    };
+    const download = (item) => async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        await withPassword((body) => downloadFile('backups/download', item.name, { method: 'POST', body: { ...body, name: item.name } }));
+      } catch (err) {
+        notifyError(err.message);
+      }
+      button.disabled = false;
     };
     host.replaceChildren(
       data.items.length
@@ -213,7 +227,9 @@ function backupsPanel() {
               h('span', { class: 'list-main' },
                 h('strong', {}, formatDate(item.at)),
                 h('span', { class: 'muted small' }, ` ${size(item.size)} · ${item.kind === 'safety' ? t('état d’avant une restauration') : t('sauvegarde quotidienne')}`)),
-              h('button', { class: 'button small', type: 'button', onclick: restore(item) }, t('Restaurer')))))
+              h('span', { class: 'row' },
+                h('button', { class: 'button small', type: 'button', 'aria-label': t('Télécharger la sauvegarde du {date}', { date: formatDate(item.at) }), onclick: download(item) }, t('Télécharger')),
+                h('button', { class: 'button small', type: 'button', 'aria-label': t('Restaurer la sauvegarde du {date}', { date: formatDate(item.at) }), onclick: restore(item) }, t('Restaurer'))))))
         : h('p', { class: 'muted small' }, data.keep ? t('Aucune sauvegarde pour l’instant : la première est écrite au démarrage.') : t('Sauvegardes désactivées (BACKUP_KEEP=0).')),
     );
   };
@@ -224,12 +240,15 @@ function backupsPanel() {
       t('Une copie de tout l’état de l’appli (state.json) par jour, sur le même disque. « Restaurer » remet l’appli à cette date.'),
       ' ',
       t('Refusé pendant un lancement, une publication ou un lot. Appli qui ne démarre plus : « node src/cli.js restore <fichier> » (voir le README).')),
+    h('p', { class: 'muted small' }, h('strong', {}, `${t('Un fichier téléchargé contient les jetons et les comptes de l’appli :')} `),
+      t('gardez-le dans un endroit sûr, ne l’envoyez à personne. Le mot de passe est redemandé si votre connexion n’est pas récente.')),
     host);
 }
 
 export async function showSettings() {
   const nav = navId();
   closeStream();
+  guardLeave(null); // drawn again after a save: nothing left to save
   setView(pageHead({ title: t('Réglages communs') }), loading());
   let settings;
   try {
@@ -243,19 +262,26 @@ export async function showSettings() {
   const s = state.status;
   const admin = isAdmin();
   const values = {};
+  let saving = false;
+  guardLeave(() => !saving && Object.keys(values).length > 0);
+  // Back to what the server has: no longer a change.
+  const setValue = (name, value) => {
+    if (value === String(settings[name] ?? '')) delete values[name];
+    else values[name] = value;
+  };
   const text = (name, props = {}) =>
     h('input', {
       type: 'text',
       value: settings[name] ?? '',
       oninput: (e) => {
-        values[name] = e.target.value;
+        setValue(name, e.target.value);
       },
       ...props,
     });
   const choice = (name, options) =>
     h('select', {
       onchange: (e) => {
-        values[name] = e.target.value;
+        setValue(name, e.target.value);
       },
     }, options.map(([value, label]) => h('option', { value, selected: settings[name] === value }, label)));
   const message = h('div');
@@ -275,13 +301,16 @@ export async function showSettings() {
     e.preventDefault();
     message.replaceChildren();
     saveButton.disabled = true;
+    saving = true;
     try {
       await api('settings', { method: 'PUT', body: values });
       state.status = await api('status');
       state.dashboard = null;
       notify(t('Réglages enregistrés.'), { tone: 'ok' });
-      showSettings();
+      if (nav === navId()) showSettings(); // another page may have been opened meanwhile
     } catch (err) {
+      saving = false;
+      if (nav !== navId()) notifyError(err.message); // left while it was saving
       message.replaceChildren(errorBox(err.message));
       saveButton.disabled = false;
     }
@@ -393,7 +422,7 @@ export async function showSettings() {
                 ? h('div', { class: 'alert alert-error' }, t('Le jeton enregistré ({hint}) n’a pas le format d’un jeton Claude (sk-ant-oat01-…) : remplacez-le.', { hint: settings.claudeTokenHint }))
                 : null,
               admin && settings.claudeTokenSet ? claudeTester({ target: 'shared' }) : null,
-              admin ? claudeGenerator({ target: 'shared', onDone: () => showSettings() }) : null,
+              admin ? claudeGenerator({ target: 'shared', onDone: () => nav === navId() && showSettings() }) : null,
             ]
           : h('p', { class: 'alert alert-info small' },
               tParts('Pas de jeton Claude commun : les conditions d’Anthropic ne permettent pas de partager un abonnement entre plusieurs personnes. Chacun met le jeton de son propre abonnement dans {link}. Un dépôt qui a encore un ancien jeton commun : « Jeton Claude » dans Mes intégrations le remplace par le vôtre.', {
@@ -484,7 +513,8 @@ export async function showSettings() {
           ['publish', t('Publication automatique dès que vous fusionnez la pull request')],
           ['off', t('Manuelle (bouton « Publier »)')],
         ]), {
-          hint: t('Vérifié toutes les 5 minutes. Tout automatique : quand Claude a fini, l’appli ouvre sa pull request et lance la CI ; si la CI échoue, elle demande à Claude de corriger (3 fois au plus) ; si elle est verte, elle fusionne, puis publie (contrôle du store, release, topic, store) et annonce la sortie. Les pull requests de Dependabot à CI verte sont aussi fusionnées.'),
+          hint: t('Vérifié toutes les 5 minutes. Tout automatique : quand Claude a fini, l’appli ouvre sa pull request et lance la CI ; si la CI échoue, elle demande à Claude de corriger (3 fois au plus) ; si elle est verte, elle fusionne, puis publie (contrôle du store, release, topic, store) et annonce la sortie. Les pull requests de Dependabot à CI verte sont aussi fusionnées.') +
+            ` ${t('Une intégration peut avoir son propre choix : page Suivi, onglet Développement.')}`,
         }),
       ),
       h('fieldset', { id: 'reglages-forum' }, h('legend', {}, t('Forum Gladys')),
@@ -511,7 +541,7 @@ export async function showSettings() {
           'alertUrl',
           settings.alertUrlSet,
           settings.alertUrlHint
-            ? t('ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée (réglée : {hint}). Vide = pas d’alerte.', { hint: settings.alertUrlHint })
+            ? t('ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée (réglée : {hint}). « Effacer » pour ne plus recevoir d’alerte.', { hint: settings.alertUrlHint })
             : t('ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée. Vide = pas d’alerte.'),
           values,
         ),
@@ -546,7 +576,7 @@ export async function showSettings() {
       message,
       saveBar,
     ),
-    admin ? backupsPanel() : null,
+    admin ? backupsPanel(nav) : null,
   );
   // Opened from the panel of the menu (« Tout voir »): straight to the quotas.
   if (takeQuotaScroll()) document.getElementById('reglages-quotas')?.scrollIntoView({ block: 'start' });

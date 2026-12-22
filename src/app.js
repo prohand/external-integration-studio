@@ -57,6 +57,6 @@ export function createApp({ config, db, hub = new Hub(), claudeSteps }) {
   app.health.wrap('suivi des issues et PR', app.threads, 'checkAll');
   app.health.wrap('file et suivi « Terminer »', app.featuresLoop, 'tick');
 
-  const { server, router, cache, sources, dashboard, runner, publisher, github, githubCache, monitor, auth, claudeSetup, claudeCheck, dropSharedClaudeToken, resumeBatches, threads, autopilot, featuresLoop, health, alerts, backups, runBackup, push, startDueBatches, alertTokens } = app;
-  return { server, router, cache, sources, dashboard, runner, publisher, hub, github, githubCache, monitor, auth, claudeSetup, claudeCheck, dropSharedClaudeToken, resumeBatches, threads, autopilot, featuresLoop, health, alerts, backups, runBackup, push, startDueBatches, alertTokens };
+  const { server, router, cache, sources, dashboard, runner, publisher, github, githubCache, monitor, auth, claudeSetup, claudeCheck, dropSharedClaudeToken, resumeBatches, resumePublications, threads, autopilot, featuresLoop, health, alerts, backups, runBackup, push, startDueBatches, alertTokens } = app;
+  return { server, router, cache, sources, dashboard, runner, publisher, hub, github, githubCache, monitor, auth, claudeSetup, claudeCheck, dropSharedClaudeToken, resumeBatches, resumePublications, threads, autopilot, featuresLoop, health, alerts, backups, runBackup, push, startDueBatches, alertTokens };
 }

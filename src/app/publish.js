@@ -6,6 +6,7 @@
 
 import { updateClaudeArgs } from '../launch/texts.js';
 import { loadRepoSettings } from '../settings.js';
+import { log } from '../log.js';
 import { ApiError } from '../web.js';
 import { inLang, inLangN, msg } from '../i18n.js';
 
@@ -137,14 +138,50 @@ export function installPublish(app) {
     // Stopped at the first step (nothing published, e.g. « rien de nouveau »): the state before it still counts.
     const stoppedFirst = summary.status === 'error' && summary.stepList.find((st) => st.status === 'error')?.id === 'pub-ready';
     const previous = integ.release ? (stoppedFirst ? integ.publishAttempt?.previous ?? null : summary.status) : null;
-    await publisher.reset(integ.id, { publishAttempt: { startedAt: new Date().toISOString(), previous } });
+    await publisher.reset(integ.id, { publishAttempt: { startedAt: new Date().toISOString(), previous, knownRuns: integ.publishAttempt?.knownRuns ?? [] } });
     publishThenAnnounce(publisher.start(integ.id), integ.id);
   }
 
   router.post('/api/launches/:id/publish/:step/retry', ({ params }) => {
+    if (config.dryRun) throw new ApiError(409, msg('Mode simulation (DRY_RUN) : la publication est désactivée.'));
     publishThenAnnounce(publisher.retry(params.id, params.step), params.id);
     return runner.view(runner.find(params.id));
   });
 
-  Object.assign(app, { allowActionsPrs, claudeOptions, startPublication });
+  // A step that stops the app each time must not start it over for ever.
+  const MAX_AUTO_RESUMES = 2;
+  // Older than that, it was not cut by this restart (state.json put back from a copy…): « Relancer » decides.
+  const RESUME_WITHIN_MS = 2 * 3600_000;
+
+  /**
+   * At startup only (index.js), never after a restoration: the publications cut by the restart go on
+   * from their step. `cut`: what publisher.recover() has just marked. Returns the ids resumed.
+   */
+  async function resumePublications(cut = []) {
+    const resumed = [];
+    if (config.dryRun) return resumed;
+    for (const { id, step, startedAt } of cut) {
+      try {
+        const integ = runner.find(id);
+        if (integ.simulate || !integ.publishAttempt || !githubTokenFor(integ.launchedBy?.id)) continue;
+        if (!(Date.now() - Date.parse(startedAt) < RESUME_WITHIN_MS)) continue;
+        if ((integ.publishAttempt.autoResumes ?? 0) >= MAX_AUTO_RESUMES) {
+          log.warn(msg('Publication de {repo} coupée {n} fois : « Relancer » pour continuer', { repo: `${integ.owner}/${integ.repoName}`, n: MAX_AUTO_RESUMES + 1 }));
+          continue;
+        }
+        // Counted before it starts: the step may stop the app at once.
+        await publisher.patchInteg(id, (target) => {
+          target.publishAttempt.autoResumes = (target.publishAttempt.autoResumes ?? 0) + 1;
+        });
+        publishThenAnnounce(publisher.retry(id, step, { resumed: true }), id);
+        resumed.push(id);
+        log.info(msg('Publication de {repo} reprise après le redémarrage', { repo: `${integ.owner}/${integ.repoName}` }));
+      } catch (err) {
+        log.warn(msg('Publication {id} non reprise : {error}', { id, error: err.message }));
+      }
+    }
+    return resumed;
+  }
+
+  Object.assign(app, { allowActionsPrs, claudeOptions, resumePublications, startPublication });
 }

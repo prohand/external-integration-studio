@@ -128,7 +128,7 @@ test('tokens: an alert in the last 7 days of a GitHub or Claude token, once a da
     await app.alertTokens();
     assert.equal(received.length, 0, 'far away: nothing said');
     assert.equal((await api('GET', 'status')).body.tokens.github.soon, false);
-    assert.equal((await api('GET', 'status')).body.tokens.claude.days, 364);
+    assert.equal((await api('GET', 'status')).body.tokens.claude.days, 365);
 
     says(Date.now() + 3 * DAY + 60_000);
     await app.alertTokens();

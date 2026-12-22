@@ -15,6 +15,7 @@ export default {
   'Replier le menu': 'Collapse the menu',
   'Déplier le menu': 'Expand the menu',
   'Chargement…': 'Loading…',
+  'Serveur injoignable : vérifiez la connexion, puis réessayez.': 'Server unreachable: check the connection, then try again.',
   'Mon compte': 'My account',
   'Votre jeton {kind} a expiré le {when}.': 'Your {kind} token expired on {when}.',
   'Votre jeton {kind} expire le {when} ({left}).': 'Your {kind} token expires on {when} ({left}).',
@@ -30,4 +31,10 @@ export default {
   Fermer: 'Close',
   Confirmer: 'Confirm',
   Annuler: 'Cancel',
+
+  // Unsaved changes
+  'Quitter cette page ? Les modifications non enregistrées seront perdues.': 'Leave this page? The unsaved changes will be lost.',
+  Quitter: 'Leave',
+  Rester: 'Stay',
+  'Modifications non enregistrées': 'Unsaved changes',
 };

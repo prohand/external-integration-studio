@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { ConfigError, loadConfig, normalizeBasePath } from '../src/config.js';
-import { hostName, isHostAllowed } from '../src/web.js';
+import { etagMatches, hostName, isHostAllowed } from '../src/web.js';
+import { Db } from '../src/db.js';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createLimiter } from '../src/auth/limiter.js';
 import { redact, registerSecret } from '../src/log.js';
 import { startFakeTracker } from './fakes/tracker.js';
@@ -236,4 +240,46 @@ test('a live stream is closed once its session is no longer valid', async () => 
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(res.ended, true);
   assert.equal(hub.count('launch:x'), 0);
+});
+
+test('a malformed URL is a 400, not an internal error', async () => {
+  const app = await startApp();
+  try {
+    assert.equal((await fetch(`${app.base}/api/launches/%zz`)).status, 400);
+    const { port } = new URL(app.base);
+    const status = await new Promise((resolve, reject) => {
+      request({ host: '127.0.0.1', port, path: '//' }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      })
+        .on('error', reject)
+        .end();
+    });
+    assert.equal(status, 400);
+  } finally {
+    await app.close();
+  }
+});
+
+test('If-None-Match: weak ETags and lists are recognized', async () => {
+  assert.equal(etagMatches('W/"a"', '"a"'), true);
+  assert.equal(etagMatches('"b", W/"a"', '"a"'), true);
+  assert.equal(etagMatches('"b"', '"a"'), false);
+  assert.equal(etagMatches(undefined, '"a"'), false);
+  const app = await startApp();
+  try {
+    const etag = (await fetch(`${app.base}/ui.js`)).headers.get('etag');
+    assert.equal((await fetch(`${app.base}/ui.js`, { headers: { 'if-none-match': `W/${etag}` } })).status, 304);
+  } finally {
+    await app.close();
+  }
+});
+
+test('flush() waits for the changes still being saved, even after a refused one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'eis-flush-'));
+  const db = await new Db(dir).load();
+  for (let i = 1; i <= 5; i += 1) db.update((s) => { s.settings.n = i; });
+  db.update(() => { throw new Error('refused'); }).catch(() => {});
+  await db.flush();
+  assert.equal(JSON.parse(await readFile(join(dir, 'state.json'), 'utf8')).settings.n, 5);
 });

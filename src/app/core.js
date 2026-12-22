@@ -41,6 +41,7 @@ export function installCore(app) {
   // Security: the app only ever reaches repositories named gladys-… (and the official template).
   const gladysOnly = { onlyGladys: true, allowRepos: [`${config.template.owner}/${config.template.repo}`] };
   const ghClients = new Map();
+  const clientTokens = new Map(); // client key -> the token its remembered answers were read with
   // Answers of the conditional GETs, kept on disk across restarts.
   const githubCache = new GithubCache(config.dataDir);
   /**
@@ -52,14 +53,22 @@ export function installCore(app) {
     if (!ghClients.has(key)) {
       const client = new GitHub({ apiUrl: config.githubApiUrl, token: () => githubTokenFor(userId), timeoutMs: config.httpTimeoutMs, ...gladysOnly });
       ghClients.set(key, client);
+      clientTokens.set(key, client.token);
       githubCache.attach(key, client);
     }
     return ghClients.get(key);
   }
+  /** After a change of settings or accounts: what depends on the token is read again. */
   const forgetGithub = () => {
     shortCache.clearPrefix('github:user');
     knownLogins.clear(); // another token: maybe another account
-    for (const client of ghClients.values()) client.etags?.clear?.();
+    // The remembered answers (304, free) are dropped only where the token really changed: any other
+    // setting saved would make the next pass over every repository cost the full quota.
+    for (const [key, client] of ghClients) {
+      if (clientTokens.get(key) === client.token) continue;
+      client.etags?.clear?.();
+      clientTokens.set(key, client.token);
+    }
   };
   // Claude: each person uses the token of their own subscription (Mon compte). Anthropic's
   // terms do not allow a subscription shared between people: no common token with accounts.
@@ -260,7 +269,7 @@ export function installCore(app) {
     hub,
     ghFor: (integ) => ghFor(integ.launchedBy?.id),
     intervalMs: config.devPollMs,
-    findInteg: (id) => db.read().integrations.find((i) => i.id === id) ?? null,
+    findInteg: (id) => structuredClone(db.state.integrations.find((i) => i.id === id) ?? null), // not a copy of the whole state
   });
 
   /** A launched (not simulated) integration with its tracking issue. */

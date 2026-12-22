@@ -4,10 +4,10 @@
 // from what the server already keeps on each integration (no call to GitHub).
 // -----------------------------------------------------------------------------
 
-import { api, extLink, formatDate, h, isLoggedOut } from '../ui.js';
+import { api, extLink, formatDate, h, isLoggedOut, keyed } from '../ui.js';
 import { locale, t, tn, ts } from '../i18n.js';
 import { readPref, writePref } from './shared.js';
-import { claudeStopped, mine, renderMineList, retryClaude } from './mine-list.js';
+import { claudeStopped, isOwnRepo, mine, renderMineList, retryClaude, unqueueButton } from './mine-list.js';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
 const DONE_SHOWN_MS = 3 * 24 * 3600_000; // published ones stay listed 3 days
@@ -55,6 +55,10 @@ export function requestStage(integ, queuePos) {
       return { key: 'stopped', label: t('PR en brouillon'), tone: 'warning', detail: `${t('à passer en « Ready for review »')}${at}` };
     case 'ci-failed':
       return { key: 'stopped', label: t('CI en échec'), tone: 'error', detail: `${t('corrections déjà demandées : à vous de voir')}${at}` };
+    case 'conflict-asked':
+      return { key: 'pr', label: t('Pull request, conflit'), tone: 'running', detail: `${t('conflit avec la branche principale : Claude s’en occupe')}${at}` };
+    case 'conflict':
+      return { key: 'stopped', label: t('Conflit'), tone: 'error', detail: `${t('toujours là après les demandes à Claude : à régler à la main')}${at}` };
     case 'wait-merge':
       return { key: 'ready', label: t('À fusionner'), tone: 'warning', detail: `${t('CI verte : « Terminer » fusionne et publie')}${at}` };
     case 'merged':
@@ -66,7 +70,16 @@ export function requestStage(integ, queuePos) {
     case 'error':
       return { key: 'error', label: t('Erreur'), tone: 'error', detail: ts(last.message) ?? '' };
     default:
-      return { key: 'sent', label: t('Envoyée'), tone: 'running', detail: t('en attente du premier passage de la fin automatique') };
+      return {
+        key: 'sent',
+        label: t('Envoyée'),
+        tone: 'running',
+        detail: integ.imported && !isOwnRepo(integ)
+          ? t('dépôt d’un autre compte, rien d’automatique : « Terminer » quand Claude a fini')
+          : (integ.autoPublish ?? mine.endMode) === 'off'
+            ? t('fin du développement à la main : « Terminer » quand Claude a fini')
+            : t('en attente du premier passage de la fin automatique'),
+      };
   }
 }
 
@@ -132,7 +145,7 @@ export function requestsSummary(items) {
 /** Detail of the « À faire » line: one row per request. */
 export function renderRequests(list) {
   const host = document.getElementById('requests-detail');
-  if (!host) return;
+  if (!host || host.hidden) return; // closed: drawn when it is opened
   const items = requestsOf(list);
   if (!items.length) {
     host.replaceChildren();
@@ -157,8 +170,9 @@ export function renderRequests(list) {
               h('td', { class: 'muted small' }, when, req?.url && !integ.featuresQueued ? h('div', {}, extLink(req.url, t('voir le message'))) : null),
               h('td', { class: 'request-actions' },
                 claudeStopped(integ)
-                  ? h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => retryClaude(integ, e.currentTarget) }, t('Relancer Claude'))
-                  : null));
+                  ? keyed(`retry:${integ.id}`, h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => retryClaude(integ, e.currentTarget) }, t('Relancer Claude')))
+                  : null,
+                integ.featuresQueued ? unqueueButton(integ) : null));
           }))))),
   );
 }

@@ -93,4 +93,25 @@ export default {
   'Intégration oubliée (dépôt {repo} supprimé)': 'Integration forgotten (repository {repo} deleted)',
   'Claude relancé à la main : en attente de sa nouvelle exécution.': 'Claude restarted by hand: waiting for its new run.',
   'Aucune branche de travail trouvée.': 'No working branch found.',
+
+  // --- stops of Claude (src/live/dev.js), the automatic end, branches, import, queue ---
+  'Journal de Claude illisible pour l’instant : {error}': 'Claude’s log cannot be read for now: {error}',
+  'La dernière exécution de Claude a dépassé la durée maximale avant d’avoir fini : « Relancer Claude » le fait reprendre.':
+    'Claude’s last run went over the maximum duration before finishing: “Restart Claude” makes it resume.',
+  'La dernière exécution de Claude a été annulée avant la fin : « Relancer Claude » le fait reprendre.':
+    'Claude’s last run was cancelled before the end: “Restart Claude” makes it resume.',
+  'la dernière exécution a dépassé la durée maximale': 'the last run went over the maximum duration',
+  'Fin du développement automatique : dernier passage non enregistré ({error})': 'Automatic end of development: last pass not saved ({error})',
+  'Nom de branche invalide.': 'Invalid branch name.',
+  'import déjà commencé': 'import already started',
+  'Demande à Claude déjà en cours d’envoi.': 'Request to Claude already being sent.',
+
+  // --- conflicts of Claude's pull request, end of development per integration ---
+  'La pull request #{number} est en conflit avec la branche {base}. Fusionne {base} dans la branche de la pull request, règle les conflits en gardant le travail des deux côtés, relance npm test, npm run lint et npm run format:check, puis pousse sur la même branche.':
+    'Pull request #{number} conflicts with the {base} branch. Merge {base} into the branch of the pull request, resolve the conflicts keeping the work of both sides, run npm test, npm run lint and npm run format:check again, then push to the same branch.',
+  '{repo} : pull request #{number} en conflit, résolution demandée à Claude ({n}/{max})': '{repo}: pull request #{number} has conflicts, Claude was asked to resolve them ({n}/{max})',
+  'Pull request en conflit : résolution demandée à Claude.': 'Pull request with conflicts: Claude was asked to resolve them.',
+  'Pull request encore en conflit après les demandes à Claude : à régler à la main.': 'Pull request still in conflict after the requests to Claude: to be resolved by hand.',
+  'Dépôt d’un autre compte ({owner}) : rien n’y est fusionné ni publié automatiquement. « Terminer » et « Publier » restent possibles.':
+    'Repository of another account ({owner}): nothing is merged or published there automatically. “Finish” and “Publish” remain possible.',
 };

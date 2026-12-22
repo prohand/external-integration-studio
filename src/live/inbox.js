@@ -26,10 +26,23 @@ export function searchOpen(gh, owner, page, filter = '') {
   return search(gh, owner, page, `is:open archived:false${filter ? ` ${filter}` : ''}`);
 }
 
+// GitHub: 30 searches a minute.
+const SEARCH_WINDOW_MS = 60_000;
+
+/** No search left (said by the last answer): waits for the end of the minute instead of failing. */
+async function searchTurn(gh) {
+  const quota = gh.quota?.('search');
+  if (!quota?.resetAt || quota.remaining > 0) return;
+  // One more second: the clocks of GitHub and of the server.
+  await gh.sleep(Math.min(Math.max(0, quota.resetAt - Date.now()), SEARCH_WINDOW_MS) + 1000);
+}
+
 /** One page of the issues or pull requests of `owner` matching `terms` (GitHub search). */
 async function search(gh, owner, page, terms) {
-  const query = (qualifier) =>
-    gh.get(`/search/issues?q=${encodeURIComponent(`${terms} ${qualifier}:${owner}`)}&sort=updated&order=desc&per_page=${PER_PAGE}&page=${page}`);
+  const query = async (qualifier) => {
+    await searchTurn(gh);
+    return gh.get(`/search/issues?q=${encodeURIComponent(`${terms} ${qualifier}:${owner}`)}&sort=updated&order=desc&per_page=${PER_PAGE}&page=${page}`);
+  };
   try {
     return await query('user');
   } catch (err) {

@@ -35,6 +35,7 @@ export class DevMonitor {
     this.findInteg = findInteg;
     this.ghFor = ghFor ?? (() => gh);
     this.intervalMs = intervalMs;
+    this.extra = null; // async (integ) => fields of the app added to each snapshot
     this.timers = new Map(); // id -> interval
     this.last = new Map(); // id -> { snap, key }
     this.memo = new Map(); // id -> per-integration memory
@@ -108,6 +109,7 @@ export class DevMonitor {
             url: null,
           });
         }
+        Object.assign(snap, await this.extra?.(integ));
       }
     } catch (err) {
       log.warn(msg('Suivi du développement {id} : {error}', { id, error: err.message }));

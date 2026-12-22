@@ -3,7 +3,7 @@
 // recovery code), first setup, "Mon compte" and "Utilisateurs" pages.
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, field, formatDate, h, icon, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, statTiles } from './ui.js';
+import { api, ask, copyText, errorBox, field, formatDate, h, icon, leaveOk, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, statTiles } from './ui.js';
 import { qrSvg } from './qr.js';
 import { locale, t, tn, tParts, ts } from './i18n.js';
 import { forumAccount } from './forum-account.js';
@@ -104,7 +104,8 @@ function askPassword(message = t('Confirmez avec votre mot de passe.')) {
         h(
           'div',
           { class: 'form-actions' },
-          h('button', { class: 'button', type: 'submit', value: 'cancel', formnovalidate: true }, t('Annuler')),
+          // Not a submit button: Enter in the field must confirm (the first submit button of a form gets it).
+          h('button', { class: 'button', type: 'button', onclick: () => dialog.close('cancel') }, t('Annuler')),
           h('button', { class: 'button button-primary', type: 'submit', value: 'ok' }, t('Confirmer')),
         ),
       ),
@@ -120,7 +121,7 @@ function askPassword(message = t('Confirmez avec votre mot de passe.')) {
 }
 
 /** Calls `fn(body)`; if the server asks for the password, asks it and retries. */
-async function withPassword(fn) {
+export async function withPassword(fn) {
   try {
     return await fn({});
   } catch (err) {
@@ -152,8 +153,9 @@ function recoveryBox(codes, { onDone, doneLabel = t('J’ai mis mes codes en lie
           class: 'button small',
           type: 'button',
           onclick: async (e) => {
-            await navigator.clipboard?.writeText(text).catch(() => {});
-            e.target.textContent = t('Copié');
+            const button = e.currentTarget;
+            if (await copyText(text)) button.textContent = t('Copié');
+            else notify(t('Copie refusée par le navigateur : sélectionnez le texte et copiez-le à la main.'), { tone: 'warn' });
           },
         },
         t('Copier'),
@@ -203,6 +205,7 @@ function renderUserBox() {
 }
 
 async function logout() {
+  if (!(await leaveOk())) return;
   auth.onLeave?.(); // live streams closed, the pending answers not drawn
   await api('auth/logout', { method: 'POST' }).catch(() => {});
   auth.me = null;
@@ -469,12 +472,16 @@ function passwordForm(onDone) {
   );
 }
 
-function totpSetup(box, onEnabled) {
+/** `onStop`: not started after all (password not given, or refused). */
+function totpSetup(box, onEnabled, onStop) {
   const error = h('div');
   box.replaceChildren(loading());
   withPassword((body) => api('account/totp/setup', { method: 'POST', body }))
     .then((setup) => {
-      if (!setup) return box.replaceChildren();
+      if (!setup) {
+        onStop();
+        return box.replaceChildren();
+      }
       const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, required: true, class: 'otp', 'aria-label': t('Code à 6 chiffres de l’application') });
       box.replaceChildren(
         h(
@@ -512,7 +519,10 @@ function totpSetup(box, onEnabled) {
       code.focus();
       return undefined;
     })
-    .catch((err) => box.replaceChildren(errorBox(err.message)));
+    .catch((err) => {
+      onStop();
+      box.replaceChildren(errorBox(err.message));
+    });
 }
 
 /** Second factors: authenticator app, passkeys, recovery codes. */
@@ -557,8 +567,9 @@ function mfaSection(account, { onChange, forced = false }) {
           class: 'button button-primary small',
           type: 'button',
           onclick: (e) => {
-            e.currentTarget.hidden = true;
-            totpSetup(totpBox, done);
+            const button = e.currentTarget;
+            button.hidden = true;
+            totpSetup(totpBox, done, () => { button.hidden = false; });
           },
         }, t('Activer')),
     totpBox,
@@ -664,6 +675,10 @@ const SETUP_STEPS = {
   saving: t('Enregistrement du jeton…'),
 };
 
+const LOST_MAX = 10; // readings lost in a row before giving up (about 15 seconds)
+/** No answer, or the server starting again: the work goes on there, the next reading says where it is. */
+const passing = (err) => !err.status || err.status >= 500;
+
 /**
  * « Générer le jeton ici »: the official `claude setup-token` runs on the
  * server; the person signs in on any device (QR code for a phone) and pastes
@@ -674,15 +689,20 @@ export function claudeGenerator({ target, onDone }) {
   const box = h('div', { class: 'generator' });
   let timer = null;
   let lastState = null;
+  let lost = 0;
 
   const stopPolling = () => {
     clearInterval(timer);
     timer = null;
   };
-  const call = async (path, body) => {
+  const call = async (path, body, { polling = false } = {}) => {
     try {
-      return await api(path, { method: body === undefined ? 'GET' : 'POST', body });
+      const status = await api(path, { method: body === undefined ? 'GET' : 'POST', body });
+      lost = 0;
+      return status;
     } catch (err) {
+      if (polling && !timer) return null; // stopped meanwhile
+      if (polling && passing(err) && (lost += 1) < LOST_MAX) return null;
       stopPolling();
       render({ state: 'error', error: err.message });
       return null;
@@ -692,7 +712,7 @@ export function claudeGenerator({ target, onDone }) {
     if (timer) return;
     timer = setInterval(async () => {
       if (!box.isConnected) return stopPolling();
-      const status = await call('claude-token/generate');
+      const status = await call('claude-token/generate', undefined, { polling: true });
       if (status && status.state !== lastState) render(status);
       return undefined;
     }, 1500);
@@ -751,8 +771,9 @@ export function claudeGenerator({ target, onDone }) {
                 class: 'button small',
                 type: 'button',
                 onclick: async (e) => {
-                  await navigator.clipboard?.writeText(status.url).catch(() => {});
-                  e.target.textContent = t('Lien copié');
+                  const button = e.currentTarget;
+                  if (await copyText(status.url)) button.textContent = t('Lien copié');
+                  else notify(t('Copie refusée par le navigateur : ouvrez le lien, ou scannez le QR code.'), { tone: 'warn' });
                 },
               }, t('Copier le lien')),
             ),
@@ -817,15 +838,20 @@ export function claudeTester({ target }) {
   const box = h('div', { class: 'generator' });
   let timer = null;
   let lastState = null;
+  let lost = 0;
 
   const stopPolling = () => {
     clearInterval(timer);
     timer = null;
   };
-  const call = async (path, body) => {
+  const call = async (path, body, { polling = false } = {}) => {
     try {
-      return await api(path, { method: body === undefined ? 'GET' : 'POST', body });
+      const status = await api(path, { method: body === undefined ? 'GET' : 'POST', body });
+      lost = 0;
+      return status;
     } catch (err) {
+      if (polling && !timer) return null; // stopped meanwhile
+      if (polling && passing(err) && (lost += 1) < LOST_MAX) return null;
       stopPolling();
       render({ state: 'error', error: err.message });
       return null;
@@ -835,7 +861,7 @@ export function claudeTester({ target }) {
     if (timer) return;
     timer = setInterval(async () => {
       if (!box.isConnected) return stopPolling();
-      const status = await call('claude-token/test');
+      const status = await call('claude-token/test', undefined, { polling: true });
       if (status && status.state !== lastState) render(status);
       return undefined;
     }, 1500);
@@ -1068,7 +1094,7 @@ function sessionsSection(account, refresh) {
 /** End of the token this person uses, when known: a line, in orange in its last 7 days. */
 function tokenEnd(kind, view) {
   if (!view) return null;
-  const over = new Date(view.expiresAt).getTime() <= Date.now();
+  const over = view.days < 0 || new Date(view.expiresAt).getTime() <= Date.now();
   const when = new Date(view.expiresAt).toLocaleDateString(locale);
   const left = view.days < 1 ? t('aujourd’hui') : tn(view.days, 'dans {n} jour', 'dans {n} jours');
   const text = over
@@ -1144,19 +1170,25 @@ export async function showUsers(notice) {
   const me = currentUser();
   const message = h('div', { class: 'notice' }, notice ?? null);
   // The page is redrawn after each change: the notice goes into the new one.
-  const showTempPassword = (username, password) =>
-    showUsers(
+  const showTempPassword = (username, password) => {
+    // Another page opened meanwhile: shown only once, so in a notice that stays.
+    if (nav !== navId()) return notify(`${t('Mot de passe temporaire de {username} :', { username })} ${password}`, { tone: 'warn', sticky: true });
+    return showUsers(
       h('div', { class: 'alert alert-ok' },
         `${t('Mot de passe temporaire de {username} :', { username })} `, h('code', { class: 'secret' }, password),
         h('div', { class: 'small' }, t('Transmettez-le par un canal sûr. Il devra être changé à la première connexion. Il ne sera plus affiché.'))),
     );
-  const act = async (fn, after) => {
+  };
+  const redraw = (note) => (nav === navId() ? showUsers(note) : undefined);
+  // `undo`: refused, the field goes back to what the server has.
+  const act = async (fn, after, undo) => {
     message.replaceChildren();
     try {
       const result = await fn();
       if (after) after(result);
-      else showUsers();
+      else redraw();
     } catch (err) {
+      undo?.();
       message.replaceChildren(errorBox(err.message));
     }
   };
@@ -1165,7 +1197,7 @@ export async function showUsers(notice) {
   const requireMfa = h('input', {
     type: 'checkbox',
     checked: data.security.requireMfa,
-    onchange: (e) => act(() => api('security', { method: 'PUT', body: { requireMfa: e.target.checked } })),
+    onchange: (e) => act(() => api('security', { method: 'PUT', body: { requireMfa: e.target.checked } }), null, () => { e.target.checked = data.security.requireMfa; }),
   });
 
   // New user.
@@ -1182,7 +1214,7 @@ export async function showUsers(notice) {
           () => api('users', { method: 'POST', body: { username: username.value, role: role.value, password: password.value || undefined } }),
           (result) => {
             if (result.password) showTempPassword(result.user.username, result.password);
-            else showUsers(h('div', { class: 'alert alert-ok' }, t('Compte {username} créé (mot de passe temporaire à changer à la première connexion).', { username: result.user.username })));
+            else redraw(h('div', { class: 'alert alert-ok' }, t('Compte {username} créé (mot de passe temporaire à changer à la première connexion).', { username: result.user.username })));
           },
         );
       },
@@ -1197,7 +1229,7 @@ export async function showUsers(notice) {
     const self = u.id === me?.id;
     const roleSelect = h(
       'select',
-      { 'aria-label': t('Rôle de {username}', { username: u.username }), onchange: (e) => act(() => api(`users/${u.id}`, { method: 'PUT', body: { role: e.target.value } })) },
+      { 'aria-label': t('Rôle de {username}', { username: u.username }), onchange: (e) => act(() => api(`users/${u.id}`, { method: 'PUT', body: { role: e.target.value } }), null, () => { e.target.value = u.role; }) },
       data.roles.map((r) => h('option', { value: r.key, selected: r.key === u.role }, roleLabel(r.key, r.label))),
     );
     const mfa = [u.totp ? t('appli') : null, u.passkeys ? t('{n} clé(s)', { n: u.passkeys }) : null].filter(Boolean).join(' + ');

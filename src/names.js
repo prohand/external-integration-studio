@@ -126,6 +126,11 @@ export function defaultRepoName(displayName) {
   return slug ? `gladys-${slug}` : 'gladys-';
 }
 
+/** True when a repository name can be the name of its Docker image (« gladys- », « gladys-a..b »: no). */
+export function isImageName(name) {
+  return /^[a-z0-9]+(?:(?:\.|__?|-+)[a-z0-9]+)*$/.test(String(name ?? '').toLowerCase());
+}
+
 /** GitHub repository name rules (simplified, conservative). */
 export function isValidRepoName(name) {
   return (

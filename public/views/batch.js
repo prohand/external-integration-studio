@@ -2,7 +2,7 @@
 // Page of a batch (#/lot/…).
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, extLink, formatDate, h, icon, loading, navId, notifyError, pageHead, setView } from '../ui.js';
+import { api, ask, errorBox, extLink, formatDate, h, icon, keepFocus, loading, navId, notifyError, pageHead, setView } from '../ui.js';
 import { t, tn, tParts, ts } from '../i18n.js';
 import { OVERALL_LABELS, phaseBadge, statusBadge } from './shared.js';
 import { claudeStopped } from './mine-list.js';
@@ -49,16 +49,17 @@ export async function showBatch(id) {
   const nav = navId();
   // Launches over: the page is no longer read by itself (publications go on) — « Actualiser ».
   let tick;
+  let reading = false; // the button is not disabled for it: it would lose the focus every 2 seconds
   const refresh = h('button', {
     class: 'button',
     type: 'button',
     title: t('Relit le lot (lancements, publications, message du forum)'),
-    onclick: () => { clearTimeout(batchTimer); tick(); },
+    onclick: () => { if (reading) return; clearTimeout(batchTimer); tick(); },
   }, icon('refresh'), t('Actualiser'));
-  const head = pageHead({ back: { href: '#/mes-integrations', label: t('Mes intégrations') }, title: t('Lot de lancements'), actions: [refresh] });
+  const head = () => pageHead({ back: { href: '#/mes-integrations', label: t('Mes intégrations') }, title: t('Lot de lancements'), actions: [refresh] });
   // A reading failed (server restarting, network): the page stays, read again a bit later.
   const notice = h('p', { class: 'alert alert-warn small', role: 'status', hidden: true });
-  setView(head, notice, loading());
+  setView(head(), notice, loading());
   const labels = { waiting: t('En attente'), gone: t('Oubliée'), ...OVERALL_LABELS };
   const settled = (batch) => ['done', 'cancelled'].includes(batch.status);
   // A planned batch: « Lancer maintenant » or « Annuler » while it waits for its time.
@@ -71,6 +72,7 @@ export async function showBatch(id) {
     } catch (err) {
       notifyError(err.message);
     }
+    drawn = ''; // drawn again whatever the answer: the button comes back when nothing changed
     clearTimeout(batchTimer);
     tick();
   };
@@ -82,6 +84,8 @@ export async function showBatch(id) {
       h('div', { class: 'row' },
         h('button', { class: 'button button-primary small', type: 'button', onclick: act('start', t('Lancer ce lot tout de suite, sans attendre son heure ?'), { ok: t('Lancer maintenant') }) }, t('Lancer maintenant')),
         h('button', { class: 'button small', type: 'button', onclick: act('cancel', t('Annuler ce lot ? Ses lancements sont oubliés : rien n’a été créé sur GitHub.'), { ok: t('Annuler le lot'), cancel: t('Garder'), danger: true }) }, t('Annuler le lot'))));
+  const stateOf = (batch) => (settled(batch) ? true : batch.status === 'scheduled' ? 'scheduled' : false);
+  let drawn = ''; // the answer on the page
   const render = (batch) => {
     const finished = batch.launches.filter((l) => !['waiting', 'running'].includes(l.status)).length;
     const forum = batch.forum;
@@ -118,7 +122,7 @@ export async function showBatch(id) {
         ? h('div', { class: 'alert alert-ok' },
             tParts('Message « Je prends : » posté sur le forum avant les lancements, pour {integrations} : {link}', {
               integrations: tn(forum.count, '{n} intégration', '{n} intégrations'),
-              link: extLink(forum.url, t('message n° {number}', { number: forum.postNumber })),
+              link: extLink(forum.url, forum.postNumber ? t('message n° {number}', { number: forum.postNumber }) : t('en attente de validation par un modérateur')),
             }))
         : forum
           ? h('div', { class: `alert ${forum.status === 'error' ? 'alert-error' : 'alert-warn'}` }, ts(forum.message), ' ', h('a', { href: '#/mes-integrations' }, t('Mes intégrations')))
@@ -133,21 +137,21 @@ export async function showBatch(id) {
         : null,
       notice,
     );
-    return settled(batch) ? true : batch.status === 'scheduled' ? 'scheduled' : false;
   };
   tick = async () => {
     batchTimer = null;
     if (nav !== navId()) return; // another page opened
     let batch;
-    refresh.disabled = true;
+    reading = true;
     try {
       batch = await api(`batches/${encodeURIComponent(id)}`);
     } catch (err) {
-      refresh.disabled = false;
+      reading = false;
       if (nav !== navId()) return;
       // Server or network out of reach: tried again. A refusal (lot not found…): said, no more reading.
       if (err.status && err.status < 500 && err.status !== 429) {
-        setView(head, errorBox(err.message));
+        drawn = '';
+        setView(head(), errorBox(err.message)); // built again: « Actualiser » stays in it
         return;
       }
       notice.textContent = t('Lecture du lot impossible ({reason}) : nouvel essai dans quelques secondes…', { reason: err.status ? err.message : t('serveur injoignable') });
@@ -155,11 +159,15 @@ export async function showBatch(id) {
       batchTimer = setTimeout(tick, 5000);
       return;
     }
-    refresh.disabled = false;
+    reading = false;
     if (nav !== navId()) return;
     notice.hidden = true;
     // Planned: read again every 30 seconds (it starts by itself); running: every 2 seconds.
-    const state = render(batch);
+    // Same answer as last time: nothing drawn again (the focus and the selection stay).
+    const answer = JSON.stringify(batch);
+    if (answer !== drawn) keepFocus(() => render(batch)); // « Actualiser » is moved while the page is built
+    drawn = answer;
+    const state = stateOf(batch);
     if (state !== true) batchTimer = setTimeout(tick, state === 'scheduled' ? 30_000 : 2000);
   };
   tick();

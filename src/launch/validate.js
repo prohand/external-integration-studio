@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 
 import { STORE_CATEGORY_KEYS } from '../categories.js';
-import { isValidRepoName } from '../names.js';
+import { isImageName, isValidRepoName } from '../names.js';
 import { isGladysRepoName } from '../github.js';
 import { ApiError } from '../web.js';
 import { OPTIONS } from './steps.js';
@@ -32,6 +32,9 @@ export function validateLaunch(body) {
   } else if (!isGladysRepoName(repoName)) {
     // Security rule of the app: it only works on gladys-… repositories.
     errors.repoName = msg('Le nom du dépôt doit commencer par gladys- (l’appli ne travaille que sur les dépôts gladys-…).');
+  } else if (!isImageName(repoName)) {
+    // Refused by the registry otherwise, but only at the release.
+    errors.repoName = msg('Ce nom sert aussi à l’image Docker : il doit finir par une lettre ou un chiffre, sans point ni souligné à côté d’un autre signe.');
   }
 
   const description = {};

@@ -3,7 +3,7 @@
 // « À faire » and its detail), with « Ouvrir la PR » and « Supprimer ».
 // -----------------------------------------------------------------------------
 
-import { api, ask, extLink, formatDate, h, isLoggedOut, notify, notifyError } from '../ui.js';
+import { api, ask, extLink, formatDate, h, hold, isLoggedOut, keyed, notify, notifyError, release } from '../ui.js';
 import { firstDevelopment, mine } from './mine-list.js';
 import { updateTodo } from './mine.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
@@ -92,7 +92,7 @@ async function act(integ, b, kind, button) {
     question = `${t('Supprimer la branche « {branch} » de {repo} ?', { branch: b.name, repo: full })}${lost}`;
   }
   if (!(await ask(question, kind === 'pr' ? { ok: t('Ouvrir la PR') } : { ok: t('Supprimer'), danger: true }))) return;
-  button.disabled = true;
+  hold(button);
   try {
     const done = await api(`launches/${integ.id}/branches/${kind === 'pr' ? 'pr' : 'delete'}`, { method: 'POST', body: { branch: b.name } });
     if (done.simulated) notify(t('Mode simulation : rien n’a été changé sur GitHub.'), { tone: 'warn' });
@@ -100,10 +100,11 @@ async function act(integ, b, kind, button) {
     else notify(done.alreadyGone ? t('{branch} était déjà supprimée.', { branch: b.name }) : t('Branche {branch} supprimée.', { branch: b.name }), { title: integ.displayName, tone: 'ok' });
   } catch (err) {
     notifyError(err.message);
-    button.disabled = false;
+    release(button);
     return;
   }
   await loadBranches();
+  release(button);
 }
 
 // --- several at once ---------------------------------------------------------------------
@@ -205,11 +206,11 @@ function selectionBar(rows) {
   const chosen = selectable.filter(({ integ, b }) => mine.branchSel.has(keyOf(integ, b)));
   const safe = safeBranches(selectable);
   const redraw = () => updateTodo();
-  const del = h('button', { class: 'button small button-danger', type: 'button', disabled: !chosen.length }, t('Supprimer la sélection ({n})', { n: chosen.length }));
+  const del = keyed('branches:delete', h('button', { class: 'button small button-danger', type: 'button', disabled: !chosen.length }, t('Supprimer la sélection ({n})', { n: chosen.length })));
   del.onclick = () => deleteBranches(chosen, { safeOnly: chosen.every(({ b }) => SAFE.includes(b.state)) });
   return h('div', { class: 'branches-bar' },
-    h('button', { class: 'button small', type: 'button', disabled: !safe.length, onclick: () => { for (const r of safe) mine.branchSel.add(keyOf(r.integ, r.b)); redraw(); } },
-      safe.length > 1 ? t('Cocher les {n} sans risque', { n: safe.length }) : t('Cocher celle sans risque')),
+    keyed('branches:safe', h('button', { class: 'button small', type: 'button', disabled: !safe.length, onclick: () => { for (const r of safe) mine.branchSel.add(keyOf(r.integ, r.b)); redraw(); } },
+      safe.length > 1 ? t('Cocher les {n} sans risque', { n: safe.length }) : t('Cocher celle sans risque'))),
     h('button', { class: 'button small button-ghost', type: 'button', disabled: !chosen.length, onclick: () => { mine.branchSel.clear(); redraw(); } }, t('Tout décocher')),
     del);
 }
@@ -217,7 +218,7 @@ function selectionBar(rows) {
 /** Detail of the « À faire » line: the branches of each repository shown, those to sort out first. */
 export function renderBranches(list) {
   const host = document.getElementById('branches-detail');
-  if (!host) return;
+  if (!host || host.hidden) return; // closed: drawn when it is opened (hundreds of repositories: half a second)
   const repos = list
     .filter((integ) => !firstDevelopment(integ))
     .map((integ) => ({ integ, data: mine.branches?.[integ.id] }))
@@ -251,18 +252,18 @@ export function renderBranches(list) {
                 [...data.branches].sort((x, y) => order[x.state] - order[y.state] || x.name.localeCompare(y.name)).map((b) => {
                   const buttons = [];
                   if (['alone', 'closed'].includes(b.state) && b.ahead !== 0) {
-                    const pr = h('button', { class: `button small${b.state === 'alone' ? ' button-primary' : ''}`, type: 'button' }, t('Ouvrir la PR'));
+                    const pr = keyed(`branch-pr:${keyOf(integ, b)}`, h('button', { class: `button small${b.state === 'alone' ? ' button-primary' : ''}`, type: 'button' }, t('Ouvrir la PR')));
                     pr.onclick = () => act(integ, b, 'pr', pr);
                     buttons.push(pr);
                   }
                   if (b.state !== 'open') {
-                    const del = h('button', { class: 'button small button-ghost', type: 'button' }, t('Supprimer'));
+                    const del = keyed(`branch-delete:${keyOf(integ, b)}`, h('button', { class: 'button small button-ghost', type: 'button' }, t('Supprimer')));
                     del.onclick = () => act(integ, b, 'delete', del);
                     buttons.push(del);
                   }
                   const check = b.state === 'open'
                     ? null
-                    : h('input', {
+                    : keyed(`branch-pick:${keyOf(integ, b)}`, h('input', {
                         type: 'checkbox',
                         'aria-label': t('Choisir {branch}', { branch: b.name }),
                         checked: mine.branchSel.has(keyOf(integ, b)),
@@ -271,7 +272,7 @@ export function renderBranches(list) {
                           else mine.branchSel.delete(keyOf(integ, b));
                           updateTodo();
                         },
-                      });
+                      }));
                   return h('tr', { class: b.state === 'open' ? 'row-disabled' : null },
                     h('td', { class: 'branch-check' }, check),
                     h('td', { class: 'branch-name' }, extLink(`https://github.com/${integ.owner}/${integ.repoName}/tree/${b.name.split('/').map(encodeURIComponent).join('/')}`, b.name)),

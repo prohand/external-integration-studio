@@ -14,7 +14,7 @@ import { msg } from '../i18n.js';
 
 /** @param {object} app - what the parts share (see ../app.js) */
 export function installAnnounce(app) {
-  const { BATCHES, auth, config, db, freshDepsFor, forumOf, publisher } = app;
+  const { BATCHES, announceInTurn, auth, config, db, freshDepsFor, forumOf, publisher } = app;
   // Defined by a part installed later: looked up when called.
   const postAnnouncement = (...args) => app.postAnnouncement(...args);
 
@@ -44,7 +44,8 @@ export function installAnnounce(app) {
   }
 
   /** Posts one « Je prends : » for these launches (before they run). */
-  async function announceReserve(ids, who) {
+  const announceReserve = (ids, who) => announceInTurn(() => reserveNow(ids, who));
+  async function reserveNow(ids, who) {
     const chosen = db.read().integrations.filter((i) => ids.includes(i.id) && !i.simulate && i.actions?.forum !== false);
     if (!chosen.length) return { status: 'nothing', message: msg('Rien à annoncer.') };
     if (!forumOf(who)) {
@@ -63,7 +64,8 @@ export function installAnnounce(app) {
    * this person not announced yet, in one message. A batch waits until all its
    * launched integrations are published.
    */
-  async function announceReleases(integId) {
+  const announceReleases = (integId) => announceInTurn(() => releasesNow(integId));
+  async function releasesNow(integId) {
     if (!forumAuto() || config.dryRun) return null;
     const state = db.read();
     const integ = state.integrations.find((i) => i.id === integId);
@@ -84,7 +86,7 @@ export function installAnnounce(app) {
   }
   // --- updates asked in batch: announced together once every one of them is out (or given up) ---
   const UPDATE_BATCH_MAX_WAIT_MS = 3 * 24 * 3600_000;
-  const GIVEN_UP = ['claude-stopped', 'publish-error', 'not-asked'];
+  const GIVEN_UP = ['claude-stopped', 'publish-error', 'not-asked', 'conflict'];
 
   function updateMemberSettled(m, batch) {
     if (m.release?.at && m.release.at > batch.at) return true; // new version out
@@ -143,7 +145,9 @@ export function installAnnounce(app) {
       const state = db.read();
       if (!updateBatchSettled(state, batch)) continue;
       const pending = BATCHES.release.pending(state).filter((i) => batch.ids.includes(i.id));
-      if (pending.length && forumAuto() && !config.dryRun) await announceReleases(pending[0].id);
+      // One message per person: someone without a forum account does not hold back the others.
+      const launchers = new Map(pending.map((i) => [i.launchedBy?.id, i.id]));
+      if (forumAuto() && !config.dryRun) for (const id of launchers.values()) await announceReleases(id);
       const left = BATCHES.release.pending(db.read()).filter((i) => batch.ids.includes(i.id));
       // Closed once announced; in manual mode the message is posted from « Mes intégrations ».
       if (!left.length || !forumAuto()) {

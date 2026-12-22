@@ -10,9 +10,22 @@ import { ApiError } from '../web.js';
 
 /** @param {object} app - what the parts share (see ../app.js) */
 export function installDev(app) {
-  const { auth, config, db, ghFor, hub, monitor, postClaudeMessage, realInteg, router, runner } = app;
+  const { auth, config, db, ghFor, hub, monitor, postClaudeMessage, realInteg, resolveOwner, router, runner } = app;
   // Language of the texts written on GitHub (Réglages), read when the text is written.
   const githubLang = () => (db.state.settings?.githubLang === 'en' ? 'en' : 'fr');
+
+  /**
+   * Does the repository belong to the target account? Launched here: always. Imported: true when
+   * it is under that account, false under another one (nothing automatic there: its owner
+   * decides), null when the account is not known yet. No call to GitHub.
+   */
+  async function ownRepo(integ) {
+    if (!integ.imported) return true;
+    const owner = await resolveOwner(integ.launchedBy?.id, { known: true });
+    return owner ? String(owner).toLowerCase() === String(integ.owner).toLowerCase() : null;
+  }
+  // The page: no automatic end to choose there.
+  monitor.extra = async (integ) => ({ autoPublishBlocked: (await ownRepo(integ)) === false });
 
   // --- live development follow-up ---
   router.get('/api/launches/:id/dev', ({ params }) => monitor.latest(runner.find(params.id).id));
@@ -31,7 +44,8 @@ export function installDev(app) {
   // "Relancer Claude": a message adapted to what went wrong.
   router.post('/api/launches/:id/dev/retry', async ({ params }) => {
     const integ = realInteg(params.id);
-    const snap = await monitor.latest(integ.id);
+    // Read now: the last snapshot can be days old (page closed since).
+    const snap = await monitor.poll(integ.id);
     const tests = snap?.alerts?.find((a) => a.kind === 'tests');
     const lang = githubLang();
     const text = tests
@@ -40,7 +54,9 @@ export function installDev(app) {
           message: translate(lang, tests.message), // the alert of the follow-up page (French text of the server)
         })
       : inLang(lang, 'Reprends le travail là où tu t’es arrêté (la dernière exécution s’est arrêtée avant la fin).');
-    const sent = await postClaudeMessage(integ, text);
+    // On the open pull request when there is one: Claude goes on with its branch (on the issue,
+    // it would start a new one).
+    const sent = await postClaudeMessage(integ, text, snap?.pr?.state === 'open' ? { on: snap.pr.number } : undefined);
     // « Claude arrêté » in « Mes intégrations » goes away at once (not at the next pass of the automatic end).
     if (!sent.simulated) {
       const at = new Date().toISOString();
@@ -77,5 +93,5 @@ export function installDev(app) {
     return { url: data.html_url, number: data.number };
   }
 
-  Object.assign(app, { openClaudePr });
+  Object.assign(app, { openClaudePr, ownRepo });
 }

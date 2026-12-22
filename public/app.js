@@ -4,12 +4,13 @@
 // textContent (see `h()`), never with innerHTML.
 // -----------------------------------------------------------------------------
 
-import { api, errorBox, newNav, notify, setView } from './ui.js';
+import { api, errorBox, hasUnsaved, leaveOk, newNav, notify, setView } from './ui.js';
 import { locale, setupLangSwitch, t, tn, translatePage } from './i18n.js';
 import { authDisabled, authStart, currentUser, showAccount, showUsers } from './auth.js';
 import { readPref, state, writePref } from './views/shared.js';
 import { showDashboard } from './views/dashboard.js';
 import { showLaunch } from './views/launch.js';
+import { purgeDrafts } from './views/drafts.js';
 import { closeStream, showFollow } from './views/dev.js';
 import { follow } from './views/follow.js';
 import { showBatch } from './views/batch.js';
@@ -56,8 +57,34 @@ trackTopbarHeight();
 
 // --- router --------------------------------------------------------------------
 
+let shownHash = ''; // address of the page drawn
+let asking = false;
+
+/** The address changed (link, back button, code): the page follows, unless it holds something to save. */
+async function onHashChange() {
+  if (asking) return; // the answer to the question below settles where to go
+  if (hasUnsaved()) {
+    asking = true;
+    const ok = await leaveOk();
+    asking = false;
+    if (!ok) {
+      history.replaceState(null, '', `${location.pathname}${location.search}${shownHash}`);
+      return;
+    }
+  }
+  route();
+}
+
+// Closing or reloading the tab: the browser asks, with its own words.
+window.addEventListener('beforeunload', (e) => {
+  if (!hasUnsaved()) return;
+  e.preventDefault();
+  e.returnValue = ''; // older browsers
+});
+
 function route() {
   newNav(); // the answers still awaited by the page left are not drawn
+  shownHash = location.hash;
   if (!currentUser()) return undefined;
   const hash = location.hash.replace(/^#\/?/, '');
   const [page, ...rest] = hash.split('/');
@@ -74,7 +101,8 @@ function route() {
     utilisateurs: 'users',
   }[page];
   document.querySelectorAll('[data-nav]').forEach((a) => {
-    a.toggleAttribute('aria-current', a.dataset.nav === nav);
+    if (a.dataset.nav === nav) a.setAttribute('aria-current', 'page'); // an empty value would mean « no »
+    else a.removeAttribute('aria-current');
   });
   // Phones: the tabs are at the bottom, the top bar says which page this is.
   const pageName = document.getElementById('page-name');
@@ -102,12 +130,13 @@ function route() {
 }
 
 // A click on the menu item of the page shown (same address, no hashchange): read again.
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
   const link = e.target.closest?.('a[data-nav]');
   if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
   const page = (hash) => hash.replace(/^#\/?/, '');
   if (page(link.getAttribute('href') ?? '') !== page(location.hash)) return;
   e.preventDefault();
+  if (!(await leaveOk())) return;
   if (link.dataset.nav === 'dashboard') state.dashboard = null;
   if (link.dataset.nav === 'threads') resetThreads();
   route();
@@ -131,7 +160,7 @@ function warnTokens() {
   for (const [kind, view] of Object.entries({ GitHub: state.status.tokens?.github, Claude: state.status.tokens?.claude })) {
     if (!view?.soon || readPref(`tokenWarned${kind}`) === today) continue;
     writePref(`tokenWarned${kind}`, today);
-    const over = new Date(view.expiresAt).getTime() <= Date.now();
+    const over = view.days < 0 || new Date(view.expiresAt).getTime() <= Date.now();
     const when = new Date(view.expiresAt).toLocaleDateString(locale);
     notify(
       over
@@ -162,8 +191,9 @@ async function onLoggedIn() {
     return;
   }
   warnTokens();
+  purgeDrafts();
   if (!routing) {
-    window.addEventListener('hashchange', route);
+    window.addEventListener('hashchange', onHashChange);
     routing = true;
   }
   route();

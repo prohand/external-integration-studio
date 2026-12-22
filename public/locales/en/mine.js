@@ -231,6 +231,10 @@ export default {
   '{n} dépôt non lu (GitHub n’a pas répondu).': '{n} repository not read (GitHub did not answer).',
   '{n} dépôts non lus (GitHub n’a pas répondu).': '{n} repositories not read (GitHub did not answer).',
   'Ouvrir les {n} pull requests': 'Open the {n} pull requests',
+  'Le message ne correspond plus à la sélection :': 'The message no longer matches the selection:',
+  '{names} : encore dans le texte, mais pas coché.': '{names}: still in the text, but not ticked.',
+  '{names} : coché, mais absent du texte.': '{names}: ticked, but not in the text.',
+  'Corrigez le texte avant de poster.': 'Correct the text before posting.',
 
   // views/services.js
   normal: 'normal',
@@ -245,4 +249,12 @@ export default {
   '{name} : page d’état injoignable': '{name}: status page unreachable',
   '{name} : {details}. Cliquez pour voir la page d’état.': '{name}: {details}. Click to see the status page.',
   '{name} : tout fonctionne ({components}).': '{name}: all working ({components}).',
+
+  // Sort, queue
+  'Tri : plus récentes': 'Sort: most recent',
+  'Tri : nom': 'Sort: name',
+  'Tri : état': 'Sort: status',
+  'Tri : dernière sortie': 'Sort: last release',
+  'Trier la liste': 'Sort the list',
+  'Vider la file ({n})': 'Empty the queue ({n})',
 };

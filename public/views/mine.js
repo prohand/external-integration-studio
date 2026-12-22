@@ -3,11 +3,11 @@
 // the reminders and the forum batches.
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, extLink, formatDate, h, icon, isLoggedOut, loading, navId, notify, notifyError, pageHead, setView } from '../ui.js';
+import { api, ask, errorBox, extLink, formatDate, h, hold, icon, isLoggedOut, keepFocus, keyed, loading, navId, notify, notifyError, pageHead, release, setView } from '../ui.js';
 import { authDisabled } from '../auth.js';
-import { OVERALL_LABELS, readPref, state, statusBadge, writePref } from './shared.js';
+import { forumMismatch, MINE_SORTS, OVERALL_LABELS, readPref, state, statusBadge, writePref } from './shared.js';
 import { closeStream } from './dev.js';
-import { canAskFeatures, canFinish, claudeRepos, claudeStopped, claudeTarget, finishMany, mine, mineMatches, renderMineList, runBatch, toComplete, TYPE_LABELS_PLURAL } from './mine-list.js';
+import { canAskFeatures, canFinish, claudeRepos, claudeStopped, claudeTarget, finishMany, mine, mineMatches, renderMineList, runBatch, toComplete, TYPE_LABELS_PLURAL, unqueue } from './mine-list.js';
 import { closeImport, showImport } from './import.js';
 import { branchesReading, branchesSummary, branchesToSort, deleteBranches, deletionProgress, followDeletion, loadBranches, renderBranches, safeBranches } from './branches.js';
 import { onServices, serviceProblem } from './services.js';
@@ -96,7 +96,7 @@ export async function showMine() {
     t('Importer'),
   );
   // « Jeton Claude » for the repositories shown (filters and tab), those with claude.yml.
-  const tokenButton = h(
+  const tokenButton = keyed('secret:shown', h(
     'button',
     {
       class: 'button',
@@ -113,7 +113,7 @@ export async function showMine() {
     },
     icon('key'),
     t('Jeton Claude'),
-  );
+  ));
   const head = () => pageHead({ title: t('Mes intégrations'), actions: [refreshButton, tokenButton, importButton], meta: h('span', { id: 'mine-meta' }) });
   setView(head(), loading());
   let list;
@@ -176,6 +176,16 @@ export async function showMine() {
     h('option', { value: 'own', selected: mine.scope === 'own' }, t('Les miens')),
     h('option', { value: 'shared', selected: mine.scope === 'shared' }, t('En collaboration')),
   );
+  const SORT_LABELS = { '': t('Tri : plus récentes'), name: t('Tri : nom'), status: t('Tri : état'), release: t('Tri : dernière sortie') };
+  const sortSelect = h(
+    'select',
+    {
+      id: 'mine-sort',
+      'aria-label': t('Trier la liste'),
+      onchange: (e) => { mine.sort = e.target.value; writePref('mineSort', mine.sort); refilter(); },
+    },
+    MINE_SORTS.map((key) => h('option', { value: key, selected: mine.sort === key }, SORT_LABELS[key])),
+  );
   mine.todo = {};
   const why = h(
     'ul',
@@ -214,7 +224,7 @@ export async function showMine() {
     mine.list.length
       ? h('div', { class: 'mine-filters' },
           h('div', { class: 'seg', id: 'mine-tabs', role: 'group', 'aria-label': t('Filtrer par état') }),
-          h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect))
+          h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect, sortSelect))
       : null,
     h('div', { id: 'mine-list' }),
   );
@@ -225,6 +235,7 @@ export async function showMine() {
   loadInvitations();
   loadBranches();
   loadActions();
+  api('settings').then((s) => { mine.endMode = s.autoPublish; updateTodo(); }).catch(() => {}); // said on the requests
   followDeletion(); // a deletion of branches still running: its progress again
 }
 
@@ -323,6 +334,25 @@ function batchSection(kind, batch, info) {
   const chosen = new Set(batch.pending.filter(checkedFirst).map((p) => p.id));
   const text = h('textarea', { rows: Math.min(14, 4 + batch.pending.length), spellcheck: 'true', 'aria-label': t('Message à poster sur le forum') });
   text.value = batch.message;
+  // The text is written once: after a tick or an edit, says what it no longer matches.
+  const title = h('h2');
+  const mismatch = h('div', { role: 'status' });
+  const refresh = () => {
+    title.textContent = BATCH_TEXTS[kind].title(chosen.size);
+    const { extra, missing } = forumMismatch(text.value, batch.pending, chosen, batch.message);
+    const names = (list) => list.map((p) => p.displayName).join(', ');
+    const warning = extra.length || missing.length
+      ? [
+          t('Le message ne correspond plus à la sélection :'),
+          extra.length ? t('{names} : encore dans le texte, mais pas coché.', { names: names(extra) }) : null,
+          missing.length ? t('{names} : coché, mais absent du texte.', { names: names(missing) }) : null,
+          t('Corrigez le texte avant de poster.'),
+        ].filter(Boolean).join(' ')
+      : '';
+    if (mismatch.textContent !== warning) mismatch.replaceChildren(...(warning ? [h('p', { class: 'alert alert-warn' }, warning)] : []));
+  };
+  text.addEventListener('input', refresh);
+  refresh();
   const result = h('div');
   const post = h(
     'button',
@@ -331,6 +361,7 @@ function batchSection(kind, batch, info) {
       type: 'button',
       disabled: !info.connected,
       onclick: async (e) => {
+        const nav = navId();
         const count = chosen.size;
         if (!count) return;
         if (!(await ask(tn(count, 'Poster ce message public dans le sujet des intégrations du forum Gladys ({n} intégration) ?', 'Poster ce message public dans le sujet des intégrations du forum Gladys ({n} intégrations) ?'), { ok: t('Poster') }))) return;
@@ -340,7 +371,7 @@ function batchSection(kind, batch, info) {
           if (done.simulated) {
             result.replaceChildren(h('p', { class: 'alert alert-warn' }, t('Mode simulation : rien n’a été posté.')));
             e.target.disabled = false;
-          } else {
+          } else if (nav === navId()) {
             showMine();
           }
         } catch (err) {
@@ -361,7 +392,7 @@ function batchSection(kind, batch, info) {
   return h(
     'section',
     { class: 'batch' },
-    h('h2', {}, texts.title(chosen.size)),
+    title,
     early,
     h(
       'p',
@@ -384,6 +415,7 @@ function batchSection(kind, batch, info) {
             onchange: (e) => {
               if (e.target.checked) chosen.add(p.id);
               else chosen.delete(p.id);
+              refresh();
             },
           }),
           ` ${p.displayName} `,
@@ -393,6 +425,7 @@ function batchSection(kind, batch, info) {
       ),
     ),
     text,
+    mismatch,
     info.connected
       ? null
       : h(
@@ -454,6 +487,10 @@ onQuota(() => updateTodo());
 
 /** « À faire » of « Mes intégrations »: one short line per thing to do, with its button. */
 export function updateTodo() {
+  if (document.getElementById('todo-rows')) keepFocus(drawTodo);
+}
+
+function drawTodo() {
   const box = document.getElementById('mine-todo');
   const rows = document.getElementById('todo-rows');
   if (!box || !rows) return;
@@ -463,6 +500,7 @@ export function updateTodo() {
   const requests = requestsOf(list);
   const activeRequests = requests.filter((r) => r.stage.key !== 'done');
   const doneRequests = unseenDone(requests);
+  const queuedList = list.filter((i) => !i.simulate && i.featuresQueued);
   // Requests in progress (queued, Claude at work, pull request, publication) or stopped are
   // followed on their own lines: not « à compléter » again, never asked twice.
   const followed = new Set(requests.filter((r) => !['done', 'error'].includes(r.stage.key)).map((r) => r.integ.id));
@@ -498,7 +536,7 @@ export function updateTodo() {
       ? tn(n, 'Redemander à Claude de compléter {n} intégration déjà demandée ?', 'Redemander à Claude de compléter {n} intégrations déjà demandées ?')
       : tn(n, 'Demander à Claude de compléter {n} intégration ?', 'Demander à Claude de compléter {n} intégrations ?');
     if (!(await ask(question, { ok: again ? t('Redemander') : t('Demander') }))) return;
-    b.disabled = true;
+    hold(b);
     try {
       const done = await api('features/queue', { method: 'POST', body: { ids: items.map((i) => i.id) } });
       notify(
@@ -513,6 +551,7 @@ export function updateTodo() {
     // Only the queue changed: the list and what is known, not every repository read again.
     mine.list = await api('launches').catch(() => mine.list);
     await loadMineFeatures();
+    release(b);
   };
   const finishAll = async (e) => {
     const b = e.currentTarget;
@@ -523,7 +562,7 @@ export function updateTodo() {
   const openable = new Set(); // details with a line now
   const detailButton = (key, label) => {
     openable.add(key);
-    return button(mine.todoOpen === key ? t('Masquer') : label, toggle(key));
+    return keyed(`todo:${key}`, button(mine.todoOpen === key ? t('Masquer') : label, toggle(key)));
   };
   const line = (tone, strong, text, ...buttons) =>
     h('div', { class: 'todo-row' },
@@ -566,7 +605,8 @@ export function updateTodo() {
       ? line(requests.some((r) => ['stopped', 'error'].includes(r.stage.key)) ? 'error' : 'info',
           tn(activeRequests.length, '{n} demande à Claude en cours', '{n} demandes à Claude en cours'),
           requestsSummary(requests),
-          detailButton('requests', t('Suivre')))
+          detailButton('requests', t('Suivre')),
+          queuedList.length ? keyed('todo-unqueue', button(t('Vider la file ({n})', { n: queuedList.length }), (e) => unqueue(queuedList, e.currentTarget))) : null)
       : null),
     // All finished (published): not a thing to do, a last green line until « Vu ».
     ranked(7, !activeRequests.length && doneRequests.length
@@ -580,19 +620,19 @@ export function updateTodo() {
           t('il manque des déclencheurs, actions, widgets ou textes en allemand/espagnol. {parts}', { parts: missingParts.join(' · ') }),
           mine.phase === 'missing' ? null : button(t('Voir la liste'), showPhase('missing')),
           reaskable.length
-            ? titled(button(t('Redemander à Claude ({n})', { n: reaskable.length }), queue(reaskable, true)), t('Déjà demandées : refait la demande, seulement si Claude n’a rien fait'))
+            ? titled(keyed('todo-reask', button(t('Redemander à Claude ({n})', { n: reaskable.length }), queue(reaskable, true))), t('Déjà demandées : refait la demande, seulement si Claude n’a rien fait'))
             : null,
           askable.length
-            ? titled(button(t('Demander à Claude ({n})', { n: askable.length }), queue(askable, false), true), t('Jamais demandées : Claude ajoute ce qui manque dans chaque dépôt'))
+            ? titled(keyed('todo-ask', button(t('Demander à Claude ({n})', { n: askable.length }), queue(askable, false), true)), t('Jamais demandées : Claude ajoute ce qui manque dans chaque dépôt'))
             : null,
           unplugged.length
-            ? titled(button(t('Brancher Claude ({n})', { n: unplugged.length }), (e) => claudeRepos('connect', unplugged, e.currentTarget), !askable.length),
+            ? titled(keyed('todo-connect', button(t('Brancher Claude ({n})', { n: unplugged.length }), (e) => claudeRepos('connect', unplugged, e.currentTarget), !askable.length)),
                 t('Sans claude.yml : ajoute claude.yml, votre jeton Claude comme secret et l’issue de suivi ; « Demander à Claude » ensuite'))
             : null)
       : null),
     ranked(2, finishable.length
       ? line('info', tn(finishable.length, '{n} mise à jour à publier', '{n} mises à jour à publier'), t('Claude a fini : pull request, CI, fusion et publication'),
-          mine.phase === 'pending' ? null : button(t('Voir la liste'), showPhase('pending')), button(t('Terminer ({n})', { n: finishable.length }), finishAll, true))
+          mine.phase === 'pending' ? null : button(t('Voir la liste'), showPhase('pending')), keyed('todo-finish', button(t('Terminer ({n})', { n: finishable.length }), finishAll, true)))
       : null),
     ranked(1, stopped.length
       ? line('error', tn(stopped.length, '{n} intégration où Claude s’est arrêté', '{n} intégrations où Claude s’est arrêté'),
@@ -637,7 +677,7 @@ export function updateTodo() {
           safeBranches(branches).length
             ? (() => {
                 const safe = safeBranches(branches);
-                const b = button(safe.length > 1 ? t('Supprimer les {n} sans risque', { n: safe.length }) : t('Supprimer celle sans risque'), () => deleteBranches(safe, { safeOnly: true }), true);
+                const b = keyed('todo-safe', button(safe.length > 1 ? t('Supprimer les {n} sans risque', { n: safe.length }) : t('Supprimer celle sans risque'), () => deleteBranches(safe, { safeOnly: true }), true));
                 b.title = t('Déjà fusionnées, ou sans rien de plus que la branche principale : rien n’est perdu.');
                 return b;
               })()
@@ -649,7 +689,7 @@ export function updateTodo() {
           `${t('sur le modèle ({list}…)', { list: [...new Set(behind.flatMap((b) => b.changes.map((c) => `${c.action.split('/').pop()} ${c.to}`)))].slice(0, 3).join(', ') })}${behind.length > behindTodo.length ? ` · ${tn(behind.length - behindTodo.length, '{n} pull request déjà ouverte', '{n} pull requests déjà ouvertes')}` : ''}`,
           detailButton('actions', t('Voir')),
           behindTodo.length
-            ? titled(button(behindTodo.length > 1 ? t('Ouvrir les {n} PR', { n: behindTodo.length }) : t('Ouvrir la PR'), (e) => updateActions(behindTodo, e.currentTarget), true),
+            ? titled(keyed('actions:all', button(behindTodo.length > 1 ? t('Ouvrir les {n} PR', { n: behindTodo.length }) : t('Ouvrir la PR'), (e) => updateActions(behindTodo, e.currentTarget), true)),
                 t('Une branche et une pull request par dépôt : seules les versions des actions changent, la branche principale n’est pas touchée'))
             : null)
       : null),

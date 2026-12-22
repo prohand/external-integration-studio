@@ -83,9 +83,9 @@ export class Runner {
   }
 
   find(id) {
-    const integ = this.db.read().integrations.find((i) => i.id === id);
+    const integ = this.db.state.integrations.find((i) => i.id === id);
     if (!integ) throw new ApiError(404, msg('Intégration introuvable.'));
-    return integ;
+    return structuredClone(integ); // this one only: a copy of the whole state is slow with many integrations
   }
 
   /** Status and steps of this runner for one integration. */
@@ -155,22 +155,29 @@ export class Runner {
     return msg('Ce lancement {id} interrompu', { id });
   }
 
-  /** Runs every step not run yet, starting at index `from` (always run). */
-  start(id, from = 0) {
+  /**
+   * Runs every step not done yet, starting at index `from` (always run).
+   * `resumed`: that step was cut by a restart and goes on by itself (`ctx.resumed`), nobody asked for it.
+   */
+  start(id, from = 0, { resumed = false } = {}) {
     if (this.active.has(id)) throw new ApiError(409, msg('{label} est déjà en cours.', { label: this.label }));
-    const promise = this.run(id, from)
+    const promise = this.run(id, from, resumed)
       .catch((err) => log.error(this.#interrupted(id), { error: err.message }))
       .finally(() => {
         this.active.delete(id);
-        this.publish(id);
+        try {
+          this.publish(id);
+        } catch {
+          // forgotten meanwhile: nobody to tell (an error here would stop the whole server)
+        }
       });
     this.active.set(id, promise);
     this.publish(id);
     return promise;
   }
 
-  /** "Relancer" button: runs this step again, then the ones never run. */
-  retry(id, stepId) {
+  /** "Relancer" button: runs this step again, then the ones never run or in error. */
+  retry(id, stepId, options) {
     const index = this.steps.findIndex((s) => s.id === stepId);
     if (index < 0) throw new ApiError(404, msg('Étape inconnue.'));
     const other = this.busy(id);
@@ -183,14 +190,16 @@ export class Runner {
     if (blocking) {
       throw new ApiError(409, msg('Il faut d’abord réussir l’étape « {step} ».', { step: blocking.title }));
     }
-    return this.start(id, index);
+    return this.start(id, index, options);
   }
 
-  async run(id, from) {
+  async run(id, from, resumed = false) {
+    const shared = {}; // kept from one step to the next (the reference repository, read once)
     for (let i = from; i < this.steps.length; i += 1) {
       const step = this.steps[i];
       let integ = this.find(id);
-      if (i > from && integ[this.field][step.id].status !== 'todo') continue;
+      // A step in error is never passed over: the next ones count on it.
+      if (i > from && !['todo', 'error'].includes(integ[this.field][step.id].status)) continue;
 
       if (!stepEnabled(step, integ)) {
         await this.patchStep(id, step.id, {
@@ -227,33 +236,47 @@ export class Runner {
       try {
         const ctx = await this.context(draft, addLine);
         ctx.saveInteg = saveInteg;
+        ctx.shared = shared;
+        ctx.resumed = resumed && i === from;
+        if (ctx.resumed) addLine(msg('Reprise automatique après un redémarrage de l’appli'));
         const result = (await withSource(this.source, () => step.run(ctx))) ?? {};
         outcome = { status: result.status ?? 'done', message: result.message ?? '', data: result.data };
       } catch (err) {
         addLine(err.message, 'error');
         outcome = { status: step.essential ? 'error' : 'warning', message: redact(err.message) };
       }
-      await saveInteg();
-      await this.patchStep(id, step.id, {
-        ...outcome,
-        log: lines.slice(-MAX_LOG_LINES),
-        finishedAt: new Date().toISOString(),
+      // The step's work and its result in one write of the state.
+      await this.patchInteg(id, (target) => {
+        applyChanges(target, saved, draft);
+        target[this.field][step.id] = {
+          ...target[this.field][step.id],
+          ...outcome,
+          log: lines.slice(-MAX_LOG_LINES),
+          finishedAt: new Date().toISOString(),
+        };
       });
+      this.publish(id);
       if (outcome.status === 'error') return;
     }
   }
 
-  /** After a restart, steps left "running" are marked as interrupted. */
+  /**
+   * After a restart, steps left "running" are marked as interrupted: [{ id, step, startedAt }].
+   * Nothing is run again here: a restored backup goes through it too (see resumePublications).
+   */
   async recover() {
-    await this.db.update((state) => {
+    return this.db.update((state) => {
+      const cut = [];
       for (const integ of state.integrations) {
-        for (const step of Object.values(integ[this.field] ?? {})) {
+        for (const [stepId, step] of Object.entries(integ[this.field] ?? {})) {
           if (step.status === 'running') {
+            cut.push({ id: integ.id, step: stepId, startedAt: step.startedAt ?? null });
             step.status = 'error';
             step.message = msg('Interrompue par un redémarrage de l’appli : relancez-la.');
           }
         }
       }
+      return cut;
     });
   }
 }

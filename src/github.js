@@ -11,6 +11,12 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { USER_AGENT } from './http.js';
 import { msg } from './i18n.js';
 
+/**
+ * True when the branch of a pull request is in `owner/repo` itself. Anyone can open one from
+ * a fork, with any branch name (« claude/… »): never taken for the work of Claude.
+ */
+export const isFromRepo = (pull, owner, repo) => String(pull?.head?.repo?.full_name ?? '').toLowerCase() === `${owner}/${repo}`.toLowerCase();
+
 // What each fine-grained permission is used for (shown to the user).
 export const PERMISSIONS = {
   administration: {
@@ -77,13 +83,17 @@ export function isGladysRepoName(name) {
   return /^gladys-/i.test(String(name ?? ''));
 }
 
+// Errors of fetch raised before anything is sent.
+const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
 export class GitHubError extends Error {
-  constructor(message, { status, method, path, permission, data, retryAfter, rateLimit } = {}) {
+  constructor(message, { status, method, path, permission, data, retryAfter, rateLimit, notSent } = {}) {
     super(message);
     this.name = 'GitHubError';
     this.status = status;
     this.retryAfter = retryAfter ?? null; // seconds, on a secondary rate limit
     this.rateLimit = rateLimit ?? null; // { resetAt (ms) }, when the hourly quota is spent
+    this.notSent = Boolean(notSent); // no connection: GitHub never got the call
     this.method = method;
     this.path = path;
     this.permission = permission;
@@ -457,7 +467,7 @@ export class GitHub {
       });
     } catch (err) {
       const reason = err.name === 'TimeoutError' ? msg('délai dépassé') : err.cause?.code || err.message;
-      throw new GitHubError(msg('GitHub injoignable ({reason})', { reason }), { method, path });
+      throw new GitHubError(msg('GitHub injoignable ({reason})', { reason }), { method, path, notSent: NOT_SENT.has(err.cause?.code) });
     }
 
     this.noteQuota(response.headers);
@@ -478,6 +488,14 @@ export class GitHub {
     if (/^https?:\/\//.test(local)) {
       if (!this.apiUrl || !local.startsWith(this.apiUrl)) return; // another host (download links)
       local = local.slice(this.apiUrl.length);
+    }
+    // « .. », « \\ » and line breaks are resolved by fetch after this check: the call would reach
+    // another repository than the one read below.
+    const raw = local.split(/[?#]/)[0];
+    if (/[\\\t\r\n]/.test(raw) || raw.split('/').some((part) => /^(?:\.|%2e){1,2}$/i.test(part))) {
+      const err = new GitHubError(msg('Accès refusé par l’appli : adresse GitHub invalide.'), { status: 403, method, path });
+      err.blocked = true;
+      throw err;
     }
     if (/^\/repositories\//.test(local)) {
       throw new GitHubError(msg('Accès refusé par l’appli : appel par identifiant de dépôt non autorisé.'), { status: 403, method, path });
@@ -621,7 +639,8 @@ export class GitHub {
    * and its newest pull request.
    * @param {{ owner: string, repo: string, base: string }[]} items - base: default branch
    * @returns {Promise<(object|undefined)[]>} for each item: { total, branches: [{ name, date,
-   *   ahead (null: not known), pr: { number, url, state: 'OPEN'|'MERGED'|'CLOSED' } | null }] },
+   *   ahead (null: not known), pr: { number, url, state: 'OPEN'|'MERGED'|'CLOSED' } | null,
+   *   newer (true: commits pushed since its pull request was merged) }] },
    *   or undefined (not known: GraphQL refused, repository not found).
    */
   async readBranches(items) {
@@ -646,8 +665,8 @@ export class GitHub {
         variables[`n${n}`] = items[i].repo;
         variables[`d${n}`] = items[i].base;
         return `r${n}: repository(owner: $o${n}, name: $n${n}) { refs(refPrefix: "refs/heads/", first: ${BRANCHES_PER_REPO}) { totalCount nodes { name ` +
-          `target { ... on Commit { committedDate } } compare(headRef: $d${n}) { behindBy } ` +
-          'associatedPullRequests(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number url state } } } } }';
+          `target { ... on Commit { oid committedDate } } compare(headRef: $d${n}) { behindBy } ` +
+          'associatedPullRequests(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number url state headRefOid } } } } }';
       });
       const params = chunk.map((_, n) => `$o${n}: String!, $n${n}: String!, $d${n}: String!`).join(', ');
       let data;
@@ -661,12 +680,17 @@ export class GitHub {
         if (!refs) return;
         const branches = (refs.nodes ?? [])
           .filter((b) => b && b.name !== items[i].base)
-          .map((b) => ({
-            name: b.name,
-            date: b.target?.committedDate ?? null,
-            ahead: typeof b.compare?.behindBy === 'number' ? b.compare.behindBy : null,
-            pr: b.associatedPullRequests?.nodes?.[0] ?? null,
-          }));
+          .map((b) => {
+            const { headRefOid, ...pr } = b.associatedPullRequests?.nodes?.[0] ?? {};
+            const newer = pr.state === 'MERGED' && headRefOid && b.target?.oid && headRefOid !== b.target.oid;
+            return {
+              name: b.name,
+              date: b.target?.committedDate ?? null,
+              ahead: typeof b.compare?.behindBy === 'number' ? b.compare.behindBy : null,
+              pr: pr.number ? pr : null,
+              ...(newer ? { newer: true } : {}),
+            };
+          });
         out[i] = { total: Math.max(0, (refs.totalCount ?? branches.length + 1) - 1), branches };
       });
     }

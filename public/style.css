@@ -2168,6 +2168,26 @@ code.secret {
   gap: 0.4rem;
 }
 
+/* Draft of the launch form given back: the text, then its button. */
+.draft-note {
+  max-width: 900px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.draft-note > span {
+  flex: 1 1 18rem;
+}
+
+.end-mode {
+  max-width: 36rem;
+  margin-bottom: 1rem;
+}
+
 .recovery {
   display: flex;
   flex-direction: column;
@@ -4409,7 +4429,8 @@ fieldset > p {
     flex: 0 0 auto;
   }
 
-  .mine-filters-right #mine-scope {
+  .mine-filters-right #mine-scope,
+  .mine-filters-right #mine-sort {
     flex: 1 1 100%;
   }
 

@@ -32,16 +32,17 @@ if (process.env.GITHUB_TOKEN) {
 registerSecret(config.appPassword);
 
 const db = await new Db(config.dataDir).load();
-setLogLang(db.read().settings?.serverLang); // Réglages → Alertes
-for (const value of Object.values(db.read().secrets)) registerSecret(value);
+setLogLang(db.state.settings?.serverLang); // Réglages → Alertes
+for (const value of Object.values(db.state.secrets)) registerSecret(value);
 const app = createApp({ config, db });
 await app.auth.init();
 await app.dropSharedClaudeToken(); // accounts on: no Claude token shared between people
 await app.claudeSetup.cleanup(); // leftovers of a token generation stopped by a restart
 await app.claudeCheck.cleanup(); // same for a token test
 await app.runner.recover();
-await app.publisher.recover();
+const cutPublications = await app.publisher.recover();
 await app.resumeBatches(); // batches stopped by a restart go on
+await app.resumePublications(cutPublications); // publications too, from the step cut
 app.threads.start(); // watch mode « Issues et pull requests »
 app.autopilot.start(); // automatic merge and publication (Réglages)
 app.featuresLoop.start(); // « Demander à Claude » queue and « Terminer » follow-up
@@ -101,10 +102,10 @@ app.sources.tracker().then(
 
 function shutdown(signal) {
   log.info(msg('{signal} reçu, arrêt', { signal }));
-  // Exit once the server is closed and the GitHub answers are saved (3 s at most).
+  // Exit once the server is closed, the state and the GitHub answers are saved (3 s at most).
   const closed = new Promise((resolve) => app.server.close(resolve));
   app.server.closeAllConnections?.();
-  Promise.all([closed, app.githubCache.save().catch(() => {})]).finally(() => process.exit(0));
+  Promise.all([closed.then(() => db.flush()), app.githubCache.save().catch(() => {})]).finally(() => process.exit(0));
   setTimeout(() => process.exit(0), 3000).unref();
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

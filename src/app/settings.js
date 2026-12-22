@@ -53,7 +53,7 @@ export function installSettings(app) {
       reserve: RESERVE_CALLS,
       top: calls.slice(0, 4),
       // Claude subscriptions: what the automatic loops saw (limit reached, at work, queue). No call.
-      claude: claudeSubscriptions(db.read().integrations).map((s) => ({ ...s, mine: s.shared ? claudeSource(who.user.id) === 'shared' : s.key === `user:${who.user.id}`, old: s.shared && !config.noPassword })),
+      claude: claudeSubscriptions(db.state.integrations).map((s) => ({ ...s, mine: s.shared ? claudeSource(who.user.id) === 'shared' : s.key === `user:${who.user.id}`, old: s.shared && !config.noPassword })),
       total: calls.reduce((t, c) => ({ count: t.count + c.count, free: t.free + c.free }), { count: 0, free: 0 }),
       startedAt,
     };
@@ -65,7 +65,7 @@ export function installSettings(app) {
   });
 
   router.get('/api/status', async ({ auth: who }) => {
-    const state = db.read();
+    const state = db.state; // read only, nothing of it is handed out as is
     return {
       version: APP_VERSION,
       dryRun: config.dryRun,
@@ -126,13 +126,13 @@ export function installSettings(app) {
     { role: 'viewer' },
   );
 
-  router.get('/api/settings', () => publicSettings(db.read()));
+  router.get('/api/settings', () => publicSettings(db.state));
 
   // Probes the token rights without changing anything (see github-check.js).
   // target 'shared': the shared token (Réglages); otherwise the token this person launches with.
   router.post('/api/github/check', async ({ body, auth: who }) => {
     forgetGithub();
-    if (body?.target === 'shared') return checkToken(github, { owner: db.read().settings.owner || null });
+    if (body?.target === 'shared') return checkToken(github, { owner: db.state.settings.owner || null });
     return checkToken(ghFor(who.user.id), { owner: ownerSettingFor(who.user.id) || null });
   });
   /** The reference repository must be readable with the GitHub token. */

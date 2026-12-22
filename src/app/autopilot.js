@@ -6,21 +6,21 @@
 
 import { AutoPilot, MAX_FIX_REQUESTS } from '../live/autopilot.js';
 import { featuresPending } from '../live/features.js';
-import { DEFAULT_SETTINGS } from '../settings.js';
+import { AUTO_PUBLISH_MODES, autoPublishMode } from '../settings.js';
 import { registerAuthRoutes } from '../auth/routes.js';
 import { msg } from '../i18n.js';
 import { ApiError } from '../web.js';
 
 /** @param {object} app - what the parts share (see ../app.js) */
 export function installAutopilot(app) {
-  const { FOLLOW_EVERY_MS, alertOutcome, auth, config, db, featuresCache, finishFeaturesOf, forgetGithub, ghFor, githubToken, importCache, openClaudePr, postClaudeMessage, publisher, repoGone, router, runner, startPublication, threadsCache } = app;
+  const { FOLLOW_EVERY_MS, alertOutcome, auth, config, db, featuresCache, finishFeaturesOf, forgetGithub, ghFor, githubToken, importCache, openClaudePr, ownRepo, patchInteg, postClaudeMessage, publisher, realInteg, repoGone, resolveOwner, router, runner, startPublication, threadsCache } = app;
 
   // --- automatic end of development (Réglages → « Fin du développement ») ---
   const autopilot = new AutoPilot({
     db,
     // Conditional GETs: a pass over unchanged repositories costs (almost) nothing.
     ghFor: (integ) => ghFor(integ.launchedBy?.id),
-    mode: () => (config.dryRun ? 'off' : (db.state.settings?.autoPublish ?? DEFAULT_SETTINGS.autoPublish)),
+    mode: (integ) => (config.dryRun ? 'off' : autoPublishMode(db.state.settings, integ)),
     eligible: (integ) =>
       !integ.release &&
       Boolean(integ.issueNumber) &&
@@ -36,7 +36,7 @@ export function installAutopilot(app) {
       finishFeatures: (integ) => {
         const lastAt = integ.featuresFinish?.last?.at ? new Date(integ.featuresFinish.last.at).getTime() : 0;
         if (Date.now() - lastAt < FOLLOW_EVERY_MS) return null;
-        return finishFeaturesOf(integ, { merge: autopilot.mode() === 'merge' });
+        return finishFeaturesOf(integ, { merge: autopilot.mode(integ) === 'merge' });
       },
     },
     // « ci-failed » is also said while Claude fixes it: an alert only once the app has given up.
@@ -46,13 +46,28 @@ export function installAutopilot(app) {
     },
     featuresEligible: (integ) =>
       Boolean(integ.release) && featuresPending(integ) && !runner.active.has(integ.id) && !publisher.active.has(integ.id),
-    // Launched here: always the target account's. Imported: only when it is under the
-    // target account (an account not known yet, without a call to GitHub: not merged).
-    ownRepo: async (integ) => {
-      if (!integ.imported) return true;
-      const owner = await app.resolveOwner(integ.launchedBy?.id, { known: true });
-      return Boolean(owner) && String(owner).toLowerCase() === String(integ.owner).toLowerCase();
-    },
+    ownRepo,
+  });
+
+  // « Fin du développement » of one integration: { mode: 'merge' | 'publish' | 'off', or null: the one of Réglages }.
+  router.put('/api/launches/:id/auto-publish', async ({ params, body }) => {
+    const integ = realInteg(params.id, { needIssue: false });
+    const mode = body?.mode;
+    if (mode !== null && !AUTO_PUBLISH_MODES.includes(mode)) throw new ApiError(400, msg('Fin du développement : valeur inconnue.'));
+    if (integ.imported && ['merge', 'publish'].includes(mode)) {
+      // Asked to GitHub when not known yet.
+      const owner = await resolveOwner(integ.launchedBy?.id, { strict: true });
+      if (owner && String(owner).toLowerCase() !== String(integ.owner).toLowerCase()) {
+        throw new ApiError(409, msg('Dépôt d’un autre compte ({owner}) : rien n’y est fusionné ni publié automatiquement. « Terminer » et « Publier » restent possibles.', { owner: integ.owner }));
+      }
+    }
+    await patchInteg(integ.id, (target) => {
+      if (mode) target.autoPublish = mode;
+      else delete target.autoPublish;
+      // What the last pass said it would do no longer holds.
+      if ((integ.autoPublish ?? null) !== mode && target.autopilot) delete target.autopilot.last;
+    });
+    return { autoPublish: mode };
   });
 
   // « Oublier » / « Retirer de la liste »: nothing is done on GitHub. A repository
@@ -67,6 +82,9 @@ export function installAutopilot(app) {
     const kept = real && !(await repoGone(integ).catch(() => false));
     const full = `${integ.owner}/${integ.repoName}`;
     await db.update((state) => {
+      // Again: something may have started while GitHub was asked.
+      if (runner.active.has(integ.id)) throw new ApiError(409, msg('Lancement en cours : attendez la fin.'));
+      if (publisher.active.has(integ.id)) throw new ApiError(409, msg('Publication en cours : attendez la fin.'));
       state.integrations = state.integrations.filter((i) => i.id !== integ.id);
       state.reservations = state.reservations.filter((r) => r.integrationId !== integ.id);
       if (kept) state.removedRepos = [...new Set([...(state.removedRepos ?? []), full.toLowerCase()])];
