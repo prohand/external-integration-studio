@@ -3,6 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { pageTrail } from '../public/trail.js';
 import { applyDraft, draftKey, dropDraft, freshDrafts, readDraft, saveDraft, withoutTokens } from '../public/views/drafts.js';
 import { forumMismatch, sortMine } from '../public/views/shared.js';
 import { releaseBatchMessage, reserveBatchMessage } from '../src/launch/texts.js';
@@ -94,4 +95,54 @@ test('launch form drafts: given back without what is no longer possible', () => 
     ['B', 'gladys-a', '', { fr: 'z', en: 'y' }, ['lighting'], { claude: false, issue: false }, true]);
   assert.equal(applyDraft(form, draft, { ...context, simulateLocked: false }).simulate, false);
   assert.equal(form.displayName, 'A');
+});
+
+/** History of a tab: `open` a link, `go` in the history (the page is told nothing here). */
+function fakeTab(address) {
+  const entries = [{ address, state: null }];
+  let at = 0;
+  return {
+    location: { get hash() { return entries[at].address; } },
+    history: {
+      get state() { return entries[at].state; },
+      replaceState(state) { entries[at].state = state; },
+      go(n) { at += n; },
+    },
+    open(to) { entries.splice(at + 1, Infinity, { address: to, state: null }); at += 1; },
+    addresses: () => entries.map((e) => e.address),
+  };
+}
+
+test('« Rester »: back on the entry of the page shown, no page lost and no double', () => {
+  const tab = fakeTab('#/statistiques');
+  const trail = pageTrail(tab);
+  trail.draw();
+  for (const page of ['#/mes-integrations', '#/reglages']) {
+    tab.open(page);
+    assert.equal(trail.onShown(), false);
+    trail.draw();
+  }
+  // Back, refused, twice.
+  for (let n = 0; n < 2; n += 1) {
+    tab.history.go(-1);
+    assert.equal(trail.onShown(), false);
+    trail.stay();
+    assert.equal(tab.location.hash, '#/reglages');
+    assert.equal(trail.onShown(), true);
+  }
+  assert.deepEqual(tab.addresses(), ['#/statistiques', '#/mes-integrations', '#/reglages']);
+  // A link, refused: the first Back then leaves the page.
+  tab.open('#/compte');
+  trail.mark();
+  trail.stay();
+  assert.equal(tab.location.hash, '#/reglages');
+  tab.history.go(-1);
+  assert.equal(tab.location.hash, '#/mes-integrations');
+  assert.equal(trail.onShown(), false);
+  // After a reload, the entries keep their numbers.
+  const reloaded = pageTrail(tab);
+  reloaded.draw();
+  tab.history.go(1);
+  reloaded.stay();
+  assert.equal(tab.location.hash, '#/mes-integrations');
 });

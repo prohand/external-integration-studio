@@ -12,6 +12,7 @@ import { showDashboard } from './views/dashboard.js';
 import { showLaunch } from './views/launch.js';
 import { purgeDrafts } from './views/drafts.js';
 import { closeStream, showFollow } from './views/dev.js';
+import { pageTrail } from './trail.js';
 import { follow } from './views/follow.js';
 import { showBatch } from './views/batch.js';
 import { loadThreads, resetThreads, showThreads } from './views/threads.js';
@@ -57,18 +58,19 @@ trackTopbarHeight();
 
 // --- router --------------------------------------------------------------------
 
-let shownHash = ''; // address of the page drawn
+const trail = pageTrail(window);
 let asking = false;
 
 /** The address changed (link, back button, code): the page follows, unless it holds something to save. */
 async function onHashChange() {
   if (asking) return; // the answer to the question below settles where to go
+  if (trail.onShown()) return; // back on the page kept (« Rester »)
   if (hasUnsaved()) {
     asking = true;
     const ok = await leaveOk();
     asking = false;
     if (!ok) {
-      history.replaceState(null, '', `${location.pathname}${location.search}${shownHash}`);
+      trail.stay();
       return;
     }
   }
@@ -84,7 +86,7 @@ window.addEventListener('beforeunload', (e) => {
 
 function route() {
   newNav(); // the answers still awaited by the page left are not drawn
-  shownHash = location.hash;
+  trail.draw();
   if (!currentUser()) return undefined;
   const hash = location.hash.replace(/^#\/?/, '');
   const [page, ...rest] = hash.split('/');
@@ -193,6 +195,7 @@ async function onLoggedIn() {
   warnTokens();
   purgeDrafts();
   if (!routing) {
+    window.addEventListener('popstate', trail.mark);
     window.addEventListener('hashchange', onHashChange);
     routing = true;
   }
