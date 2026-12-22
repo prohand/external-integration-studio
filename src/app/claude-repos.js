@@ -41,7 +41,7 @@ function connectNote(yml, prs, issue) {
 
 /** @param {object} app - what the parts share (see ../app.js) */
 export function installClaudeRepos(app) {
-  const { auth, claudeSource, claudeTokenFor, config, db, ghFor, realInteg, router, runner, publisher } = app;
+  const { auth, claudeSource, claudeTokenFor, config, db, ghFor, githubTokenFor, realInteg, router, runner, publisher } = app;
 
   /** The integrations of `body.ids` (100 at most), real repositories only. */
   function chosen(body) {
@@ -79,12 +79,14 @@ export function installClaudeRepos(app) {
    */
   async function eachRepo(list, one) {
     const results = [];
-    let stopped = null;
+    const limited = new Map(); // token -> why its calls stop (each one has its own quota)
     for (const integ of list) {
       const base = { id: integ.id, repo: `${integ.owner}/${integ.repoName}`, displayName: integ.displayName };
       const gh = ghFor(integ.launchedBy?.id);
-      stopped ??= gh.exhausted()?.message ?? null;
+      const token = githubTokenFor(integ.launchedBy?.id);
+      const stopped = limited.get(token) ?? gh.exhausted()?.message ?? null;
       if (stopped) {
+        limited.set(token, stopped);
         results.push({ ...base, status: 'error', notTried: true, message: msg('non tenté : {reason}', { reason: stopped }) });
         continue;
       }
@@ -97,10 +99,10 @@ export function installClaudeRepos(app) {
         results.push({ ...base, ...(await one(gh, integ)) });
       } catch (err) {
         results.push({ ...base, status: 'error', message: err.message });
-        if (err.rateLimit || err.retryAfter) stopped = err.message;
+        if (err.rateLimit || err.retryAfter) limited.set(token, err.message);
       }
     }
-    return { results, stopped };
+    return { results, stopped: limited.values().next().value ?? null };
   }
 
   const patch = (id, fields) =>

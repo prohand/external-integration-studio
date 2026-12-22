@@ -83,9 +83,9 @@ export class Runner {
   }
 
   find(id) {
-    const integ = this.db.read().integrations.find((i) => i.id === id);
+    const integ = this.db.state.integrations.find((i) => i.id === id);
     if (!integ) throw new ApiError(404, msg('Intégration introuvable.'));
-    return integ;
+    return structuredClone(integ); // this one only: a copy of the whole state is slow with many integrations
   }
 
   /** Status and steps of this runner for one integration. */
@@ -155,21 +155,25 @@ export class Runner {
     return msg('Ce lancement {id} interrompu', { id });
   }
 
-  /** Runs every step not run yet, starting at index `from` (always run). */
+  /** Runs every step not done yet, starting at index `from` (always run). */
   start(id, from = 0) {
     if (this.active.has(id)) throw new ApiError(409, msg('{label} est déjà en cours.', { label: this.label }));
     const promise = this.run(id, from)
       .catch((err) => log.error(this.#interrupted(id), { error: err.message }))
       .finally(() => {
         this.active.delete(id);
-        this.publish(id);
+        try {
+          this.publish(id);
+        } catch {
+          // forgotten meanwhile: nobody to tell (an error here would stop the whole server)
+        }
       });
     this.active.set(id, promise);
     this.publish(id);
     return promise;
   }
 
-  /** "Relancer" button: runs this step again, then the ones never run. */
+  /** "Relancer" button: runs this step again, then the ones never run or in error. */
   retry(id, stepId) {
     const index = this.steps.findIndex((s) => s.id === stepId);
     if (index < 0) throw new ApiError(404, msg('Étape inconnue.'));
@@ -187,10 +191,12 @@ export class Runner {
   }
 
   async run(id, from) {
+    const shared = {}; // kept from one step to the next (the reference repository, read once)
     for (let i = from; i < this.steps.length; i += 1) {
       const step = this.steps[i];
       let integ = this.find(id);
-      if (i > from && integ[this.field][step.id].status !== 'todo') continue;
+      // A step in error is never passed over: the next ones count on it.
+      if (i > from && !['todo', 'error'].includes(integ[this.field][step.id].status)) continue;
 
       if (!stepEnabled(step, integ)) {
         await this.patchStep(id, step.id, {
@@ -227,18 +233,24 @@ export class Runner {
       try {
         const ctx = await this.context(draft, addLine);
         ctx.saveInteg = saveInteg;
+        ctx.shared = shared;
         const result = (await withSource(this.source, () => step.run(ctx))) ?? {};
         outcome = { status: result.status ?? 'done', message: result.message ?? '', data: result.data };
       } catch (err) {
         addLine(err.message, 'error');
         outcome = { status: step.essential ? 'error' : 'warning', message: redact(err.message) };
       }
-      await saveInteg();
-      await this.patchStep(id, step.id, {
-        ...outcome,
-        log: lines.slice(-MAX_LOG_LINES),
-        finishedAt: new Date().toISOString(),
+      // The step's work and its result in one write of the state.
+      await this.patchInteg(id, (target) => {
+        applyChanges(target, saved, draft);
+        target[this.field][step.id] = {
+          ...target[this.field][step.id],
+          ...outcome,
+          log: lines.slice(-MAX_LOG_LINES),
+          finishedAt: new Date().toISOString(),
+        };
       });
+      this.publish(id);
       if (outcome.status === 'error') return;
     }
   }

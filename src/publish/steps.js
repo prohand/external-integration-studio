@@ -5,6 +5,7 @@
 // instead of being started twice.
 // -----------------------------------------------------------------------------
 
+import { isFromRepo } from '../github.js';
 import { fetchJson } from '../http.js';
 import { fetchRejected, fetchStoreIndex } from '../sources/store.js';
 import { changelogNotes } from '../launch/texts.js';
@@ -24,34 +25,50 @@ const RUN_STATUS = {
 };
 
 /**
- * Follows a workflow run until it ends: the given run, or the first run of
- * `workflow` started by a dispatch after `since`. `onRun(run)` is called once
- * the run is known, so a retry follows it instead of starting another one.
- */
-/**
  * A line « Contrôle du store : en cours » of the log: one key per workflow (« {label} : {detail} »
  * alone would be too vague to be translated back reliably).
  */
 const runLine = (workflow, detail) =>
   workflow === 'release.yml' ? msg('Release : {detail}', { detail }) : msg('Contrôle du store : {detail}', { detail });
 
+/** The newest run of `workflow` started by a dispatch after `since`, not followed before (`knownRuns`), or null. */
+async function findRun(ctx, workflow, since) {
+  const known = ctx.integ.publishAttempt?.knownRuns ?? [];
+  const { workflow_runs: runs } = await ctx.gh.get(`${repoPath(ctx.integ)}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=10`);
+  // One minute of tolerance (clocks): a run that has just failed would be taken for the new one, not listed yet.
+  return (runs ?? []).find((r) => new Date(r.created_at) >= new Date(since) - 60_000 && !known.includes(r.id)) ?? null;
+}
+
+/** GitHub down, slow or limited for a while: the wait goes on. */
+const passing = (err) => !err.status || err.status >= 500 || Boolean(err.rateLimit || err.retryAfter);
+
+/**
+ * Follows a workflow run until it ends: the given run, or the first run of
+ * `workflow` started by a dispatch after `since`. `onRun(run)` is called once
+ * the run is known, so a retry follows it instead of starting another one.
+ */
 async function waitForRun(ctx, { workflow, since, runId, label, timeoutMs, onRun }) {
-  const repo = repoPath(ctx.integ);
   const started = Date.now();
   const deadline = started + timeoutMs;
-  let run = runId ? await ctx.gh.get(`${repo}/actions/runs/${runId}`) : null;
+  let id = runId ?? null;
+  let run = null;
   let lastStatus = null;
+  let failing = false;
   for (;;) {
-    if (!run) {
-      const runs = (await ctx.gh.get(`${repo}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=10`))
-        .workflow_runs ?? [];
-      run = runs.find((r) => new Date(r.created_at) >= new Date(since) - 60_000) ?? null;
-      if (run) {
-        ctx.log(runLine(workflow, run.html_url));
-        await onRun?.(run);
-      }
-    } else if (run.status !== 'completed') {
-      run = await ctx.gh.get(`${repo}/actions/runs/${run.id}`);
+    let read = null;
+    try {
+      read = id ? await ctx.gh.get(`${repoPath(ctx.integ)}/actions/runs/${id}`) : await findRun(ctx, workflow, since);
+      failing = false;
+    } catch (err) {
+      if (!passing(err)) throw err;
+      if (!failing) ctx.log(msg('Suivi interrompu ({error}) : nouvel essai', { error: err.message }), 'warn');
+      failing = true;
+    }
+    if (read) run = read;
+    if (run && !id) {
+      id = run.id;
+      ctx.log(runLine(workflow, run.html_url));
+      await onRun?.(run);
     }
     if (run && run.status !== lastStatus) {
       ctx.log(runLine(workflow, RUN_STATUS[run.status] ?? run.status));
@@ -113,9 +130,11 @@ async function stepReady(ctx) {
   const repo = repoPath(integ);
   const branch = integ.defaultBranch || 'main';
   const pulls = await gh.get(`${repo}/pulls?state=open&per_page=20`);
-  let open = pulls.find((p) => p.head?.ref?.startsWith('claude/')) ?? pulls.find((p) => !/dependabot/i.test(p.user?.login ?? ''));
+  // Claude's branch is in the repository itself: a fork can name its own the same.
+  const byClaude = (p) => Boolean(p.head?.ref?.startsWith('claude/')) && isFromRepo(p, integ.owner, integ.repoName);
+  let open = pulls.find(byClaude) ?? pulls.find((p) => !/dependabot/i.test(p.user?.login ?? ''));
   // « Tout automatique »: Claude's pull request is merged here when all its checks are green.
-  if (open && open.head?.ref?.startsWith('claude/') && (ctx.settings?.autoPublish ?? 'merge') === 'merge') {
+  if (open && byClaude(open) && (ctx.settings?.autoPublish ?? 'merge') === 'merge') {
     const { check_runs: runs = [] } = await gh.get(`${repo}/commits/${open.head.sha}/check-runs?per_page=100`);
     const pending = runs.filter((r) => r.status !== 'completed');
     const failed = runs.filter((r) => r.status === 'completed' && !['success', 'skipped', 'neutral'].includes(r.conclusion));
@@ -133,9 +152,13 @@ async function stepReady(ctx) {
         }),
       );
     }
-    await gh.put(`${repo}/pulls/${open.number}/merge`, { merge_method: 'squash', commit_title: `${open.title} (#${open.number})` });
+    await gh.put(`${repo}/pulls/${open.number}/merge`, {
+      merge_method: 'squash',
+      commit_title: `${open.title} (#${open.number})`,
+      sha: open.head.sha, // the commit whose checks were read, nothing pushed since
+    });
     ctx.log(msg('Pull request #{number} fusionnée (CI verte)', { number: open.number }));
-    open = pulls.find((p) => p !== open && !p.head?.ref?.startsWith('claude/') && !/dependabot/i.test(p.user?.login ?? ''));
+    open = pulls.find((p) => p !== open && !byClaude(p) && !/dependabot/i.test(p.user?.login ?? ''));
   }
   if (open) {
     throw new Error(msg('La pull request #{number} n’est pas fusionnée : fusionnez-la d’abord ({url}).', { number: open.number, url: open.html_url }));
@@ -190,6 +213,7 @@ async function stepStoreCheck(ctx) {
     timeoutMs: ctx.config.storeCheckTimeoutMs,
     onRun: async (r) => {
       attempt.storeCheckRunId = r.id;
+      attempt.knownRuns = [...(attempt.knownRuns ?? []), r.id].slice(-20);
       await ctx.saveInteg();
     },
   });
@@ -236,10 +260,10 @@ async function stepRelease(ctx) {
   // Asked at the previous try, its run not known yet (timeout, restart): that run is
   // followed. Asking again would start a second release (two version bumps).
   if (!attempt.releaseRunId && attempt.releaseDispatchedAt) {
-    const runs = (await gh.get(`${repo}/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=10`)).workflow_runs ?? [];
-    const found = runs.find((r) => new Date(r.created_at) >= new Date(attempt.releaseDispatchedAt) - 60_000);
+    const found = await findRun(ctx, 'release.yml', attempt.releaseDispatchedAt);
     if (found) {
       attempt.releaseRunId = found.id;
+      attempt.knownRuns = [...(attempt.knownRuns ?? []), found.id].slice(-20);
       await ctx.saveInteg();
       ctx.log(msg('Release déjà demandée à l’essai précédent : suivie ({url})', { url: found.html_url }));
     }
@@ -287,6 +311,7 @@ async function stepRelease(ctx) {
     timeoutMs: ctx.config.releaseTimeoutMs,
     onRun: async (r) => {
       attempt.releaseRunId = r.id;
+      attempt.knownRuns = [...(attempt.knownRuns ?? []), r.id].slice(-20);
       await ctx.saveInteg();
     },
   });
@@ -409,6 +434,15 @@ async function stepIndexer(ctx) {
   const entry = index.find((e) => e.slug.toLowerCase() === slug);
   if (entry) {
     integ.links = { ...integ.links, store: `${ctx.config.storeBaseUrl}/integrations/${slug.replace('/', '--')}.json` };
+    if (entry.version && integ.release?.version && entry.version !== integ.release.version) {
+      return {
+        status: 'warning',
+        message: msg('Le store montre encore la version {version} : l’indexeur n’a pas encore vu la {release}. Cliquez sur « Relancer » plus tard pour vérifier.', {
+          version: entry.version,
+          release: integ.release.version,
+        }),
+      };
+    }
     return { message: entry.version ? msg('Visible dans le store en {version}.', { version: entry.version }) : msg('Visible dans le store.') };
   }
   return {
@@ -422,6 +456,7 @@ async function stepIndexer(ctx) {
 async function stepForumRelease(ctx) {
   const { integ } = ctx;
   if (integ.forum?.released?.version === integ.release?.version) {
+    if (integ.forum?.released?.queued) return { message: msg('Sortie déjà envoyée au forum (message en attente de validation par un modérateur).') };
     return { message: msg('Sortie déjà annoncée (message n° {post}).', { post: integ.forum.released.postNumber }) };
   }
   integ.forum = { ...integ.forum, releaseQueuedAt: new Date().toISOString() };

@@ -214,7 +214,7 @@ export function installLaunches(app) {
       if (!isConsecutiveLimit(err)) throw err;
       return appendToLastPost(config, auth, { topicId: forumTopicId(), raw, username: forum.username });
     });
-    const announced = { postNumber: post.postNumber, url: post.url, at: new Date().toISOString(), ...(post.edited ? { edited: true } : {}) };
+    const announced = { postNumber: post.postNumber, url: post.url, at: new Date().toISOString(), ...(post.edited ? { edited: true } : {}), ...(post.queued ? { queued: true } : {}) };
     await db.update((s) => {
       for (const integ of s.integrations) {
         if (chosen.some((c) => c.id === integ.id)) batch.mark(integ, announced);
@@ -257,9 +257,15 @@ export function installLaunches(app) {
     return at > Date.now() + 30_000 ? new Date(at).toISOString() : null; // already there: now
   }
 
+  // Turned on after real launches were made: they wait, nothing is created on GitHub.
+  const heldByDryRun = (item) => config.dryRun && !item.simulate;
+  const refuseInDryRun = (item) => {
+    if (heldByDryRun(item)) throw new ApiError(409, msg('Mode simulation (DRY_RUN) : rien n’est modifié sur GitHub.'));
+  };
+
   /** Starts the planned batches whose time has come. Returns their ids. */
   async function startDueBatches(now = Date.now()) {
-    const due = (db.read().batches ?? []).filter((b) => b.status === 'scheduled' && Date.parse(b.startAt) <= now);
+    const due = (db.read().batches ?? []).filter((b) => b.status === 'scheduled' && Date.parse(b.startAt) <= now && !heldByDryRun(b));
     for (const batch of due) {
       await patchBatch(batch.id, { status: 'running', startedAt: new Date().toISOString() });
       log.info(msg('Lot {id} : heure de démarrage atteinte, lancements', { id: batch.id }));
@@ -277,7 +283,7 @@ export function installLaunches(app) {
   /** After a restart: the batches still running go on with the launches never started. */
   async function resumeBatches() {
     for (const batch of db.read().batches ?? []) {
-      if (batch.status === 'running') runBatch(batch.id).catch((err) => log.error(msg('Lot {id} interrompu', { id: batch.id }), { error: err.message }));
+      if (batch.status === 'running' && !heldByDryRun(batch)) runBatch(batch.id).catch((err) => log.error(msg('Lot {id} interrompu', { id: batch.id }), { error: err.message }));
     }
     await startDueBatches(); // planned while the app was stopped: started now
     watchSchedule();
@@ -376,6 +382,7 @@ export function installLaunches(app) {
   // « Lancer maintenant »: a planned batch starts without waiting for its time.
   router.post('/api/batches/:id/start', async ({ params }) => {
     const batch = scheduledBatch(params.id);
+    refuseInDryRun(batch);
     await patchBatch(batch.id, { startAt: new Date().toISOString() });
     await startDueBatches();
     return batchView(findBatch(batch.id));
@@ -431,6 +438,7 @@ export function installLaunches(app) {
   });
 
   router.post('/api/launches/:id/steps/:step/retry', ({ params }) => {
+    refuseInDryRun(runner.find(params.id));
     runner.retry(params.id, params.step);
     return runner.view(runner.find(params.id));
   });

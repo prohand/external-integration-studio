@@ -17,7 +17,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Db } from './db.js';
 import { msg } from './i18n.js';
-import { Backups } from './ops/backup.js';
+import { Backups, settleRestored } from './ops/backup.js';
 
 const [command, name] = process.argv.slice(2);
 const dataDir = process.env.DATA_DIR || '/data';
@@ -44,7 +44,8 @@ if (command === 'backups' || (command === 'restore' && name)) {
         process.stdout.write(`${b.name.padEnd(48)} ${String(Math.ceil(b.size / 1024)).padStart(7)} Ko  ${b.kind === 'safety' ? 'copie avant restauration' : 'quotidienne'}\n`);
       }
     } else {
-      const state = await backups.read(name);
+      // Nothing planned starts again, and the sessions closed since then stay closed.
+      const state = { ...settleRestored(await backups.read(name)), sessions: [] };
       const safety = await backups.safetyCopy();
       const file = join(dataDir, 'state.json');
       await writeFile(`${file}.cli.tmp`, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });

@@ -51,7 +51,7 @@ export async function checkName(target, deps) {
       const me = String(target.forumUser ?? '').toLowerCase();
       const ownClaim = (item) => Boolean(me && !item.repo && item.claim?.username.toLowerCase() === me);
       const matching = [...board.columns.exists, ...board.columns.progress].filter(
-        (item) => !isOurs(item.repo) && (item.key === ideaKey || sameName(item.name) || (item.repo && sameName(repoPart(item.repo)))),
+        (item) => !isOurs(item.repo) && (item.key === ideaKey || sameName(item.name) || sameName(item.gladysName) || (item.repo && sameName(repoPart(item.repo)))),
       );
       const taken = matching.filter((item) => !ownClaim(item));
       if (taken.length) {

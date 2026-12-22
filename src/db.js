@@ -38,6 +38,15 @@ export class Db {
     return this;
   }
 
+  /** Resolves once every change asked so far is saved (never rejects): used at shutdown. */
+  async flush() {
+    let last;
+    do {
+      last = this.queue;
+      await last;
+    } while (last !== this.queue);
+  }
+
   /** Read-only view (deep copy) of the state. */
   read() {
     return structuredClone(this.state);

@@ -67,6 +67,9 @@ export function installAutopilot(app) {
     const kept = real && !(await repoGone(integ).catch(() => false));
     const full = `${integ.owner}/${integ.repoName}`;
     await db.update((state) => {
+      // Again: something may have started while GitHub was asked.
+      if (runner.active.has(integ.id)) throw new ApiError(409, msg('Lancement en cours : attendez la fin.'));
+      if (publisher.active.has(integ.id)) throw new ApiError(409, msg('Publication en cours : attendez la fin.'));
       state.integrations = state.integrations.filter((i) => i.id !== integ.id);
       state.reservations = state.reservations.filter((r) => r.integrationId !== integ.id);
       if (kept) state.removedRepos = [...new Set([...(state.removedRepos ?? []), full.toLowerCase()])];

@@ -19,6 +19,7 @@ export function installHttp(app) {
   // --- HTTP -----------------------------------------------------------------------
 
   async function handle(req, res) {
+    if (!URL.canParse(req.url, 'http://local')) return send(req, res, 400, { error: msg('Requête refusée.') });
     const url = new URL(req.url, 'http://local');
     let path = url.pathname;
     const client = clientInfo(req, config.trustProxy);
@@ -63,6 +64,7 @@ export function installHttp(app) {
       }
       const found = router.match(req.method === 'HEAD' ? 'GET' : req.method, path);
       if (!found) return send(req, res, 404, { error: msg('Introuvable') });
+      if (found.badRequest) return send(req, res, 400, { error: msg('Requête refusée.') });
       if (found.methodNotAllowed) return send(req, res, 405, { error: msg('Méthode non autorisée') });
 
       // Accounts: who is calling, and may they do this?

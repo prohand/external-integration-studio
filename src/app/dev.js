@@ -31,7 +31,8 @@ export function installDev(app) {
   // "Relancer Claude": a message adapted to what went wrong.
   router.post('/api/launches/:id/dev/retry', async ({ params }) => {
     const integ = realInteg(params.id);
-    const snap = await monitor.latest(integ.id);
+    // Read now: the last snapshot can be days old (page closed since).
+    const snap = await monitor.poll(integ.id);
     const tests = snap?.alerts?.find((a) => a.kind === 'tests');
     const lang = githubLang();
     const text = tests
@@ -40,7 +41,9 @@ export function installDev(app) {
           message: translate(lang, tests.message), // the alert of the follow-up page (French text of the server)
         })
       : inLang(lang, 'Reprends le travail là où tu t’es arrêté (la dernière exécution s’est arrêtée avant la fin).');
-    const sent = await postClaudeMessage(integ, text);
+    // On the open pull request when there is one: Claude goes on with its branch (on the issue,
+    // it would start a new one).
+    const sent = await postClaudeMessage(integ, text, snap?.pr?.state === 'open' ? { on: snap.pr.number } : undefined);
     // « Claude arrêté » in « Mes intégrations » goes away at once (not at the next pass of the automatic end).
     if (!sent.simulated) {
       const at = new Date().toISOString();

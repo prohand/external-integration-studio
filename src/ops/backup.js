@@ -44,6 +44,29 @@ export function localDay(date = new Date()) {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
 }
 
+/**
+ * A state read from a backup, made quiet: what it was about to do on GitHub is not started
+ * again days later. Planned batches are cancelled (as « Annuler le lot »), a batch cut in
+ * the middle is over, the queued « Demander à Claude » and followed « Terminer » are dropped.
+ */
+export function settleRestored(state, now = new Date().toISOString()) {
+  const neverStarted = (integ) => Object.values(integ.steps ?? {}).every((step) => step.status === 'todo');
+  const forgotten = new Set();
+  for (const batch of state.batches ?? []) {
+    if (batch.status === 'scheduled') {
+      for (const id of batch.ids ?? []) forgotten.add(id);
+      Object.assign(batch, { status: 'cancelled', finishedAt: now });
+    } else if (batch.status === 'running') Object.assign(batch, { status: 'done', finishedAt: now });
+  }
+  state.integrations = (state.integrations ?? []).filter((i) => !(forgotten.has(i.id) && neverStarted(i)));
+  state.reservations = (state.reservations ?? []).filter((r) => !forgotten.has(r.integrationId));
+  for (const integ of state.integrations) {
+    delete integ.featuresQueued;
+    if (integ.featuresFinish) delete integ.featuresFinish.follow;
+  }
+  return state;
+}
+
 export class Backups {
   constructor({ dataDir, keep = 14, now = () => new Date() }) {
     this.source = join(dataDir, 'state.json');

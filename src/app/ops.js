@@ -6,12 +6,12 @@
 
 import { QUOTA_RESOURCES, RESERVE_CALLS, callsLastHour, tokenExpiresAt } from '../github.js';
 import { Alerts } from '../ops/alerts.js';
-import { Backups } from '../ops/backup.js';
+import { Backups, settleRestored } from '../ops/backup.js';
 import { Health, prometheusText } from '../ops/health.js';
 import { MAX_SUBSCRIPTIONS, Push, cleanSubscription } from '../ops/push.js';
 import { claudeTokenEnd, expiryText, expiryView } from '../ops/token-expiry.js';
 import { tokenFingerprint } from '../github-cache.js';
-import { log, registerSecret } from '../log.js';
+import { log, registerSecret, setLogLang } from '../log.js';
 import { ApiError } from '../web.js';
 import { langOf, msg } from '../i18n.js';
 import { MAX_FIX_REQUESTS } from '../live/autopilot.js';
@@ -69,29 +69,40 @@ export function installOps(app) {
    * (launch, publication, batch). The sessions of the people still known stay open.
    */
   async function restoreBackup(name) {
-    if (runner.active.size) throw new ApiError(409, msg('Lancement en cours : attendez la fin avant de restaurer.'));
-    if (publisher.active.size) throw new ApiError(409, msg('Publication en cours : attendez la fin avant de restaurer.'));
-    if ((db.state.batches ?? []).some((b) => b.status === 'running')) throw new ApiError(409, msg('Lot en cours : attendez la fin avant de restaurer.'));
+    checkIdle();
     let restored;
     try {
-      restored = await backups.read(name);
+      restored = settleRestored(await backups.read(name));
     } catch (err) {
       throw new ApiError(400, err.message);
     }
+    if (!config.noPassword && !restored.users?.length) {
+      throw new ApiError(400, msg('Cette sauvegarde ne contient aucun compte : la restaurer fermerait l’appli à tout le monde. Utilisez la ligne de commande (voir le README).'));
+    }
     const safety = await backups.safetyCopy();
     await db.update((draft) => {
+      checkIdle(); // again: something may have started while the files were read
       const users = new Set((restored.users ?? []).map((u) => u.id));
       const sessions = (draft.sessions ?? []).filter((s) => users.has(s.userId));
       for (const key of Object.keys(draft)) delete draft[key];
       Object.assign(draft, { version: 1, reservations: [], batches: [], ...restored, sessions });
     });
+    // Steps cut in the middle when the backup was made: marked as interrupted, as after a restart.
+    await runner.recover();
+    await publisher.recover();
     for (const value of Object.values(db.state.secrets ?? {})) if (typeof value === 'string') registerSecret(value);
-    for (const user of db.state.users ?? []) for (const token of [user.githubToken, user.claudeToken]) if (token) registerSecret(token);
+    await auth.init(); // the secrets of the accounts never reach the logs
+    setLogLang(db.state.settings?.serverLang);
     // What was read with the state of before is forgotten (tokens, accounts, lists).
     app.forgetGithub();
     for (const cache of [app.cache, app.shortCache, app.featuresCache, app.importCache, app.threadsCache]) cache?.clear();
     log.warn(safety ? msg('state.json restauré depuis {name} (état d’avant : backups/{safety})', { name, safety }) : msg('state.json restauré depuis {name}', { name }));
     return { ok: true, restored: name, safety, integrations: db.state.integrations.length };
+  }
+  function checkIdle() {
+    if (runner.active.size) throw new ApiError(409, msg('Lancement en cours : attendez la fin avant de restaurer.'));
+    if (publisher.active.size) throw new ApiError(409, msg('Publication en cours : attendez la fin avant de restaurer.'));
+    if ((db.state.batches ?? []).some((b) => b.status === 'running')) throw new ApiError(409, msg('Lot en cours : attendez la fin avant de restaurer.'));
   }
   router.post(
     '/api/backups/restore',
@@ -121,7 +132,11 @@ export function installOps(app) {
     }, { to: peopleOf(integ) });
   }
   /** Who an integration is about: the person who launched it, and the administrators. */
-  const peopleOf = (integ) => [...new Set([integ.launchedBy?.id, ...adminIds()].filter(Boolean))];
+  const peopleOf = (integ) => {
+    const launcher = integ.launchedBy?.id;
+    const known = config.noPassword || (launcher && auth.findUser(launcher)?.disabled === false); // deleted or disabled: told nothing
+    return [...new Set([known ? launcher : null, ...adminIds()].filter(Boolean))];
+  };
 
   /** Good news, to the devices only (never to the alert address): « publiée ». */
   async function notifyPublished(id) {

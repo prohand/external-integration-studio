@@ -61,9 +61,13 @@ export class Router {
       pathMatched = true;
       if (route.method !== method) continue;
       const params = {};
-      route.names.forEach((name, i) => {
-        params[name] = decodeURIComponent(m[i + 1]);
-      });
+      try {
+        route.names.forEach((name, i) => {
+          params[name] = decodeURIComponent(m[i + 1]);
+        });
+      } catch {
+        return { badRequest: true }; // "%zz": not a valid URL
+      }
       return { handler: route.handler, params, options: route.options };
     }
     return pathMatched ? { methodNotAllowed: true } : null;
@@ -182,6 +186,13 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
+/** If-None-Match: a list is possible, and a proxy that compresses turns "x" into W/"x". */
+export function etagMatches(header, etag) {
+  return String(header ?? '')
+    .split(',')
+    .some((value) => value.trim().replace(/^W\//, '') === etag);
+}
+
 /** Serves a file of `root`; `index.html` gets a <base href> matching BASE_PATH. */
 export async function serveStatic(req, res, root, path, basePath) {
   const rel = path === '/' || path === '' ? 'index.html' : path.replace(/^\/+/, '');
@@ -203,7 +214,7 @@ export async function serveStatic(req, res, root, path, basePath) {
   // Fonts and images, which do not change with the code, are kept a day.
   const revalidate = /\.(html|js|css|webmanifest)$/.test(file);
   const etag = `"${createHash('sha1').update(content).digest('base64url')}"`;
-  if (revalidate && req.headers['if-none-match'] === etag) {
+  if (revalidate && etagMatches(req.headers['if-none-match'], etag)) {
     res.writeHead(304, { etag, 'cache-control': 'no-cache' });
     res.end();
     return true;

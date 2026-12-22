@@ -107,6 +107,14 @@ export function installForum(app) {
   });
 
   // --- batched announcements in the community topic ---
+  let lastAnnouncement = Promise.resolve();
+  /** One announcement at a time: each one sees what the one before it has announced. */
+  function announceInTurn(fn) {
+    const run = lastAnnouncement.then(fn);
+    lastAnnouncement = run.catch(() => {});
+    return run;
+  }
+
   // "reserve": "Je prends :" after a launch; "release": "sorties" after a publication.
   const BATCHES = {
     reserve: {
@@ -120,7 +128,12 @@ export function installForum(app) {
     release: {
       pending: (state) =>
         state.integrations.filter(
-          (i) => !i.simulate && i.release && i.forum?.releaseQueuedAt && i.forum?.released?.version !== i.release.version,
+          (i) =>
+            !i.simulate &&
+            i.release &&
+            i.forum?.releaseQueuedAt &&
+            !(i.forum.releaseQueuedAt < i.release.at) && // queued by an older version: this one is not fully published (yet)
+            i.forum?.released?.version !== i.release.version,
         ),
       message: releaseBatchMessage,
       mark: (integ, post) => {
@@ -162,8 +175,13 @@ export function installForum(app) {
     if (!chosen.length) throw new ApiError(400, msg('Aucune intégration à annoncer.'));
     const raw = String(body?.raw ?? '').trim();
     if (raw.length < 10 || raw.length > 20_000) throw new ApiError(400, msg('Message vide ou trop long.'));
-    return postAnnouncement(who, kind, chosen, raw);
+    return announceInTurn(() => {
+      // Announced while this one waited (two clicks, or the automatic message).
+      const now = batch.pending(db.read()).filter((i) => ids.includes(i.id));
+      if (now.length < chosen.length) throw new ApiError(409, msg('Déjà annoncée entre-temps (une au moins de ces intégrations) : rechargez la page.'));
+      return postAnnouncement(who, kind, now, raw);
+    });
   });
 
-  Object.assign(app, { BATCHES, forumOf });
+  Object.assign(app, { BATCHES, announceInTurn, forumOf });
 }

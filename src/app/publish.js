@@ -137,11 +137,12 @@ export function installPublish(app) {
     // Stopped at the first step (nothing published, e.g. « rien de nouveau »): the state before it still counts.
     const stoppedFirst = summary.status === 'error' && summary.stepList.find((st) => st.status === 'error')?.id === 'pub-ready';
     const previous = integ.release ? (stoppedFirst ? integ.publishAttempt?.previous ?? null : summary.status) : null;
-    await publisher.reset(integ.id, { publishAttempt: { startedAt: new Date().toISOString(), previous } });
+    await publisher.reset(integ.id, { publishAttempt: { startedAt: new Date().toISOString(), previous, knownRuns: integ.publishAttempt?.knownRuns ?? [] } });
     publishThenAnnounce(publisher.start(integ.id), integ.id);
   }
 
   router.post('/api/launches/:id/publish/:step/retry', ({ params }) => {
+    if (config.dryRun) throw new ApiError(409, msg('Mode simulation (DRY_RUN) : la publication est désactivée.'));
     publishThenAnnounce(publisher.retry(params.id, params.step), params.id);
     return runner.view(runner.find(params.id));
   });

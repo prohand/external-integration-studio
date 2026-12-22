@@ -47,6 +47,7 @@ export class Alerts {
     // { has(to) -> boolean, send(alert, to, key) -> devices reached }: notifications of the app (PWA).
     this.push = push;
     this.timeoutMs = timeoutMs;
+    this.hookLate = new Set(); // keys the devices got while the alert address did not answer
     this.sent = 0;
     this.failed = 0;
   }
@@ -87,19 +88,24 @@ export class Alerts {
     const devices = Boolean(this.push?.has(to));
     if (!hook && !devices) return false;
     const last = this.db.state.alertsSent?.[key];
-    if (last && Date.now() - new Date(last).getTime() < AGAIN_AFTER_MS) return false;
+    const again = last && Date.now() - new Date(last).getTime() < AGAIN_AFTER_MS;
+    // Already said to the devices, not to the address (it was down): only the address again.
+    const late = again && hook && this.hookLate.has(key);
+    if (again && !late) return false;
     let delivered = false;
     if (hook) {
       try {
         await this.send(alert);
         delivered = true;
         this.sent += 1;
+        this.hookLate.delete(key);
       } catch (err) {
         this.failed += 1;
+        this.hookLate.add(key);
         log.warn(msg('Alerte non envoyée ({title}) : {error}', { title: alert.title, error: err.message }));
       }
     }
-    if (devices && (await this.push.send(alert, to, key).catch(() => 0)) > 0) delivered = true;
+    if (devices && !late && (await this.push.send(alert, to, key).catch(() => 0)) > 0) delivered = true;
     if (!delivered) return false;
     await this.db
       .update((state) => {
@@ -113,6 +119,7 @@ export class Alerts {
 
   /** The cause is over: the same alert may be sent again at once next time. */
   async clear(key) {
+    this.hookLate.delete(key);
     if (!this.db.state.alertsSent?.[key]) return;
     await this.db.update((state) => {
       if (state.alertsSent) delete state.alertsSent[key];

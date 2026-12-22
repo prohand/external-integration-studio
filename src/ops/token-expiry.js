@@ -19,10 +19,16 @@ export function claudeTokenEnd(savedAt) {
   return Number.isFinite(at) ? at + CLAUDE_TOKEN_DAYS * DAY_MS : null;
 }
 
-/** { expiresAt (ISO), days (whole days left, negative once over), soon } or null. */
+const startOfDay = (ms) => new Date(ms).setHours(0, 0, 0, 0);
+
+/**
+ * { expiresAt (ISO), days, soon } or null. `days`: calendar days left (0 = today, 1 = tomorrow,
+ * even in less than 24 hours), negative once over.
+ */
 export function expiryView(endMs, now = Date.now()) {
   if (!endMs) return null;
-  const days = Math.floor((endMs - now) / DAY_MS);
+  const calendar = Math.round((startOfDay(endMs) - startOfDay(now)) / DAY_MS); // rounded: a day of 23 or 25 hours
+  const days = endMs <= now ? Math.min(-1, calendar) : calendar;
   return { expiresAt: new Date(endMs).toISOString(), days, soon: days < WARN_DAYS };
 }
 

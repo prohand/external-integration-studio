@@ -44,6 +44,7 @@ const MAX_SESSIONS_PER_USER = 20;
 const USER_MAX_FAILURES = 20;
 // Past the global limit of failures, logins wait their turn, one per second.
 const BUSY_DELAY_MS = 1000;
+const BUSY_PER_ADDRESS = 3;
 const AUDIT_MAX = 500;
 const USERNAME = /^[A-Za-z0-9][A-Za-z0-9._-]{1,39}$/;
 
@@ -104,6 +105,7 @@ export class AuthService {
     this.challenges = new Expiring(); // WebAuthn challenges
     this.totpPending = new Expiring(); // TOTP secret shown, not confirmed yet
     this.seen = new Map(); // session id -> last request time (ms)
+    this.busyWaiting = new Map(); // address -> logins waiting in busyQueue
     this.busyQueue = Promise.resolve(); // logins slowed down past the global limit
     this.setupCode = null;
     this.sessionMs = config.sessionDays * 86_400_000;
@@ -317,7 +319,7 @@ export class AuthService {
     }
   }
 
-  async updateRoleOrStatus(id, { role, disabled: rawDisabled }, actor) {
+  async updateRoleOrStatus(id, { role, disabled: rawDisabled }, actor, client) {
     const user = this.mustFind(id);
     if (role !== undefined && !isRole(role)) throw new ApiError(400, msg('Rôle inconnu.'));
     if (rawDisabled !== undefined && typeof rawDisabled !== 'boolean') throw new ApiError(400, msg('Valeur « disabled » invalide.'));
@@ -334,14 +336,14 @@ export class AuthService {
     });
     if (disabled === true) await this.revokeSessions(id);
     if (role !== undefined && role !== user.role) {
-      this.audit(msg('Rôle changé : {role}', { role: ROLES[role].label }), { actor: actor.username, target: user.username });
+      this.audit(msg('Rôle changé : {role}', { role: ROLES[role].label }), { actor: actor.username, target: user.username, ip: client?.ip });
     }
     if (disabled !== undefined && Boolean(disabled) !== Boolean(user.disabled)) {
-      this.audit(disabled ? msg('Compte désactivé') : msg('Compte réactivé'), { actor: actor.username, target: user.username });
+      this.audit(disabled ? msg('Compte désactivé') : msg('Compte réactivé'), { actor: actor.username, target: user.username, ip: client?.ip });
     }
   }
 
-  async deleteUser(id, actor) {
+  async deleteUser(id, actor, client) {
     const user = this.mustFind(id);
     if (id === actor.id) throw new ApiError(409, msg('Vous ne pouvez pas supprimer votre propre compte.'));
     if (user.role === 'admin') this.checkLastAdmin(id, msg('suppression'));
@@ -349,8 +351,10 @@ export class AuthService {
       if (s.users.find((u) => u.id === id)?.role === 'admin') this.checkLastAdmin(id, msg('suppression'), s);
       s.users = s.users.filter((u) => u.id !== id);
       s.sessions = (s.sessions ?? []).filter((x) => x.userId !== id);
+      if (s.push?.subscriptions) s.push.subscriptions = s.push.subscriptions.filter((x) => x.userId !== id);
+      if (s.hiddenIdeas) delete s.hiddenIdeas[id];
     });
-    this.audit(msg('Compte supprimé'), { actor: actor.username, target: user.username });
+    this.audit(msg('Compte supprimé'), { actor: actor.username, target: user.username, ip: client?.ip });
   }
 
   async setPassword(id, password, { temporary, keepSession } = {}) {
@@ -364,7 +368,7 @@ export class AuthService {
     await this.revokeSessions(id, { except: keepSession });
   }
 
-  async resetMfa(id, actor) {
+  async resetMfa(id, actor, client) {
     const user = this.mustFind(id);
     await this.updateUser(id, (u) => {
       u.totp = null;
@@ -372,7 +376,7 @@ export class AuthService {
       u.recovery = [];
     });
     await this.revokeSessions(id);
-    this.audit(msg('Double authentification réinitialisée'), { actor: actor.username, target: user.username });
+    this.audit(msg('Double authentification réinitialisée'), { actor: actor.username, target: user.username, ip: client?.ip });
   }
 
   async requirePassword(user, password, client) {
@@ -417,11 +421,18 @@ export class AuthService {
    * set, or { ticket, methods } when one is awaited.
    */
   /** Past the global limit of failures: waits its turn (one login a second), never refused. */
-  async slowDownIfBusy() {
+  async slowDownIfBusy(ip) {
     if (!this.limiter.overGlobal()) return;
+    // A few places per address: one address alone cannot make everybody wait.
+    const waiting = this.busyWaiting.get(ip) ?? 0;
+    if (waiting >= BUSY_PER_ADDRESS) throw new ApiError(429, msg('Trop de tentatives, réessayez plus tard.'));
+    this.busyWaiting.set(ip, waiting + 1);
     const turn = this.busyQueue.then(() => new Promise((r) => setTimeout(r, BUSY_DELAY_MS)));
     this.busyQueue = turn;
     await turn;
+    const left = this.busyWaiting.get(ip) - 1;
+    if (left) this.busyWaiting.set(ip, left);
+    else this.busyWaiting.delete(ip);
   }
 
   /** Second factor: refused while the account (or the address) is blocked. */
@@ -434,9 +445,10 @@ export class AuthService {
   }
 
   async passwordLogin({ username, password }, client) {
-    await this.slowDownIfBusy();
-    // From here to the failure counted in advance: no await (requests sent at once see each other).
     const ipKey = `ip:${client.ip}`;
+    if (this.limiter.blocked(ipKey)) throw new ApiError(429, this.blockedMessage(ipKey)); // does not take a turn
+    await this.slowDownIfBusy(client.ip);
+    // From here to the failure counted in advance: no await (requests sent at once see each other).
     if (this.limiter.blocked(ipKey)) throw new ApiError(429, this.blockedMessage(ipKey));
     const user = this.findByName(username);
     // An unknown name is counted too (by name): « Compte bloqué » after 20 failures

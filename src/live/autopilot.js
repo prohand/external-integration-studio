@@ -18,16 +18,17 @@
 import { withSource } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { log } from '../log.js';
-import { claudeRunsOf, devSnapshot, ensureBranchCi } from './dev.js';
+import { MAX_FIX_REQUESTS, MAX_RESUMES, afterStop, claudeRunsOf, devSnapshot, ensureBranchCi } from './dev.js';
 import { dependabotRepos } from './inbox.js';
 
 export const AUTOPILOT_POLL_MS = 5 * 60_000;
 // GitHub search: 30 calls a minute (its own quota, apart from the 5 000 an hour).
 const SEARCH_DELAY_MS = 2_100;
-export const MAX_FIX_REQUESTS = 3;
-export const MAX_RESUMES = 3;
+export { MAX_FIX_REQUESTS, MAX_RESUMES };
 const DEPENDABOT = 'dependabot[bot]';
 const GREEN = ['success', 'skipped', 'neutral'];
+// Notes of a pass (see saveNotes) written together: at its end, and this often in a long one.
+const NOTES_SAVE_MS = 30_000;
 
 const running = (runs) => Boolean(runs[0] && runs[0].status !== 'completed');
 
@@ -88,17 +89,25 @@ export class AutoPilot {
         for (const integ of list) if (await Promise.resolve(this.ownRepo(integ)).catch(() => false)) own.add(integ.id);
       }
       const dependabot = own.size ? await this.dependabotSearch(list.filter((integ) => own.has(integ.id))) : new Map();
-      for (const integ of list) {
+      const notes = new Map(); // id -> last pass, or null: forget the last error
+      let saved = Date.now();
+      for (const listed of list) {
+        // A pass over many repositories lasts minutes: each one as it is now (published meanwhile
+        // with « Publier »: not a second time), not as it was at the start.
+        let integ = this.current(listed.id);
+        if (!integ) continue;
         try {
           if (this.mode() === 'merge' && own.has(integ.id)) {
             // Only the repositories where the search found a pull request of Dependabot
             // (every repository when the search failed).
             const found = dependabot.get(this.ghFor(integ));
             if (!found || found.has(`${integ.owner}/${integ.repoName}`.toLowerCase())) await this.mergeDependabot(integ);
+            integ = this.current(listed.id);
+            if (!integ) continue;
           }
           if (this.eligible(integ)) {
             const outcome = await this.check(integ);
-            await this.note(integ.id, { outcome });
+            notes.set(integ.id, { at: new Date().toISOString(), outcome });
             await this.onOutcome?.(integ, outcome);
           }
           else {
@@ -106,17 +115,27 @@ export class AutoPilot {
             if (this.featuresEligible(integ) && this.actions.finishFeatures) await this.actions.finishFeatures(integ);
             // A pass without error: an old error (GitHub rate limit…) is not true any more.
             // Without this, a published integration would show it for good (nothing else notes it).
-            if (integ.autopilot?.last?.outcome === 'error') await this.clearError(integ.id);
+            if (integ.autopilot?.last?.outcome === 'error') notes.set(integ.id, null);
           }
         } catch (err) {
           log.warn(msg('Fin du développement automatique ({repo}) : {error}', { repo: `${integ.owner}/${integ.repoName}`, error: err.message }));
-          await this.note(integ.id, { outcome: 'error', message: err.message }).catch(() => {});
+          notes.set(listed.id, { at: new Date().toISOString(), outcome: 'error', message: err.message });
+        }
+        if (Date.now() - saved > NOTES_SAVE_MS) {
+          await this.saveNotes(notes);
+          saved = Date.now();
         }
       }
+      await this.saveNotes(notes);
     }).finally(() => {
       this.running = null;
     });
     return this.running;
+  }
+
+  /** The integration as it is now, or null when it was removed. */
+  current(id) {
+    return structuredClone(this.db.state.integrations.find((i) => i.id === id) ?? null);
   }
 
   /** One integration: returns what was done (for the logs and the tests). */
@@ -157,12 +176,13 @@ export class AutoPilot {
     if (snap.claudeRun && snap.claudeRun.status !== 'completed') return 'claude-working';
 
     // Claude stopped before the end: asked to go on (never merge unfinished work).
-    const stop = snap.claudeRun?.conclusion === 'failure' ? snap.claudeRun.stop : null;
+    const stop = snap.claudeRun?.stop;
     if (stop) {
       const resumes = pilot.resumes ?? 0;
       if (pilot.resumedRun === snap.claudeRun.id) return 'claude-resume-sent';
-      if (stop.reason === 'error' || resumes >= MAX_RESUMES) return 'claude-stopped';
-      if (stop.reason === 'limit' && (!stop.resetAt || new Date(stop.resetAt) > new Date())) {
+      const next = afterStop(stop, resumes, MAX_RESUMES);
+      if (next === 'stopped') return 'claude-stopped';
+      if (next === 'wait') {
         // Kept for « Abonnements Claude » (when the limit ends, when Claude said it).
         if ((pilot.limitResetAt ?? null) !== (stop.resetAt ?? null)) await this.save(integ.id, { ...pilot, limitResetAt: stop.resetAt ?? null });
         return 'claude-limit';
@@ -171,7 +191,9 @@ export class AutoPilot {
       const whyIn = (l) =>
         stop.reason === 'max-turns'
           ? inLang(l, 'la dernière exécution a atteint la limite de {turns} tours', { turns: stop.turns })
-          : inLang(l, 'la limite de l’abonnement est passée');
+          : stop.reason === 'timeout'
+            ? inLang(l, 'la dernière exécution a dépassé la durée maximale')
+            : inLang(l, 'la limite de l’abonnement est passée');
       const why = whyIn('fr'); // the log stays in French
       // On the open pull request when there is one: Claude goes on with its branch
       // (on the issue, claude-code-action would start a new branch).
@@ -207,6 +229,7 @@ export class AutoPilot {
       await gh.put(`/repos/${repo}/pulls/${snap.pr.number}/merge`, {
         merge_method: 'squash',
         commit_title: `${snap.pr.title} (#${snap.pr.number})`,
+        sha: snap.ci.headSha, // the commit whose CI is green: refused by GitHub when another one came since
       });
       await this.save(integ.id, { ...pilot, mergedAt: new Date().toISOString(), publishedFor: snap.pr.number });
       log.info(msg('{repo} : CI verte, pull request #{number} fusionnée automatiquement, publication', { repo, number: snap.pr.number }));
@@ -273,7 +296,7 @@ export class AutoPilot {
       const { check_runs: runs = [] } = await gh.get(`${repo}/commits/${pr.head.sha}/check-runs?per_page=100`);
       if (!runs.length || runs.some((r) => r.status !== 'completed' || !GREEN.includes(r.conclusion))) continue;
       try {
-        await gh.put(`${repo}/pulls/${pr.number}/merge`, { merge_method: 'squash', commit_title: `${pr.title} (#${pr.number})` });
+        await gh.put(`${repo}/pulls/${pr.number}/merge`, { merge_method: 'squash', commit_title: `${pr.title} (#${pr.number})`, sha: pr.head.sha });
         merged.push(pr.number);
         log.info(msg('{repo} : pull request Dependabot #{number} fusionnée (« {title} »)', { repo: `${integ.owner}/${integ.repoName}`, number: pr.number, title: pr.title }));
       } catch (err) {
@@ -289,20 +312,30 @@ export class AutoPilot {
     return this.db.state?.settings?.githubLang === 'en' ? 'en' : 'fr';
   }
 
-  /** Last pass, shown in the Développement tab: { at, outcome, message? }. */
-  note(id, last) {
-    return this.db.update((state) => {
-      const integ = state.integrations.find((i) => i.id === id);
-      if (integ) integ.autopilot = { ...integ.autopilot, last: { at: new Date().toISOString(), ...last } };
-    });
-  }
-
-  /** Forgets the last error (a later pass went through). */
-  clearError(id) {
-    return this.db.update((state) => {
-      const integ = state.integrations.find((i) => i.id === id);
-      if (integ?.autopilot?.last?.outcome === 'error') delete integ.autopilot.last;
-    });
+  /**
+   * Last pass of each integration, shown in the Développement tab: Map id -> { at, outcome,
+   * message? }, or null to forget the last error (a later pass went through). Written together:
+   * each write saves the whole state. Never throws.
+   */
+  async saveNotes(notes) {
+    if (!notes.size) return;
+    const all = new Map(notes);
+    notes.clear();
+    await this.db
+      .update((state) => {
+        for (const integ of state.integrations) {
+          if (!all.has(integ.id)) continue;
+          const last = all.get(integ.id);
+          const known = integ.autopilot?.last;
+          if (!last) {
+            if (known?.outcome === 'error') delete integ.autopilot.last;
+          } else if (!(known?.at > last.at)) {
+            // (Newer: « Relancer Claude » clicked since.)
+            integ.autopilot = { ...integ.autopilot, last };
+          }
+        }
+      })
+      .catch((err) => log.warn(msg('Fin du développement automatique : dernier passage non enregistré ({error})', { error: err.message })));
   }
 
   save(id, autopilot) {

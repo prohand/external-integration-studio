@@ -109,6 +109,7 @@ export default {
   // --- GitHub Actions up to date (src/app/insights.js) ---
   'actions à jour': 'actions up to date',
   'déjà à jour': 'already up to date',
+  'la branche {branch} contient d’autres commits : supprimez-la d’abord': 'the branch {branch} has other commits on it: delete it first',
   'la branche {branch} existe déjà : fusionnez ou fermez sa pull request d’abord': 'the branch {branch} already exists: merge or close its pull request first',
   '{max} dépôts au plus à la fois.': '{max} repositories at most at a time.',
   'Aucun workflow lisible dans le dépôt de référence {repo}.': 'No readable workflow in the reference repository {repo}.',
@@ -142,6 +143,7 @@ export default {
   'Lancement en cours : attendez la fin avant de restaurer.': 'Launch in progress: wait for it to end before restoring.',
   'Publication en cours : attendez la fin avant de restaurer.': 'Publishing in progress: wait for it to end before restoring.',
   'Lot en cours : attendez la fin avant de restaurer.': 'Batch in progress: wait for it to end before restoring.',
+  'Cette sauvegarde ne contient aucun compte : la restaurer fermerait l’appli à tout le monde. Utilisez la ligne de commande (voir le README).': 'This backup has no account in it: restoring it would lock everybody out of the app. Use the command line (see the README).',
   'Sauvegarde restaurée ({name})': 'Backup restored ({name})',
   'Claude s’est arrêté sur une erreur. Ouvrez la page de suivi (« Relancer Claude »).': 'Claude stopped on an error. Open the follow-up page (“Restart Claude”).',
   'Limite d’abonnement Claude atteinte : Claude reprendra quand elle sera passée.': 'Claude subscription limit reached: Claude will resume once it is over.',

@@ -111,7 +111,7 @@ export function validateSettingsUpdate(body) {
   const settings = {};
   const secrets = {};
   if (body.owner !== undefined) {
-    const owner = String(body.owner).trim();
+    const owner = String(body.owner ?? '').trim();
     if (owner && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) {
       throw new ApiError(400, msg('Compte ou organisation GitHub invalide.'));
     }
@@ -235,6 +235,6 @@ export async function saveSettings(db, body) {
       }
     }
   });
-  setLogLang(db.read().settings?.serverLang);
-  return publicSettings(db.read());
+  setLogLang(db.state.settings?.serverLang);
+  return publicSettings(db.state);
 }

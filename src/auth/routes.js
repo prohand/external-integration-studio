@@ -10,7 +10,7 @@ import { claudeTokenProblem } from '../claude-setup.js';
 import { registerSecret } from '../log.js';
 import { ApiError } from '../web.js';
 import { msg } from '../i18n.js';
-import { randomCode, randomToken, sha256hex } from './crypto.js';
+import { passwordProblem, randomCode, randomToken, sha256hex } from './crypto.js';
 import { ROLES, hasMfa } from './service.js';
 import { newTotpSecret, otpauthUri, verifyTotp } from './totp.js';
 import {
@@ -556,14 +556,22 @@ export function registerAuthRoutes(
     ADMIN,
   );
 
-  const tempPassword = () => `${randomCode(4)}-${randomCode(4)}-${randomCode(4)}-${randomCode(4)}`;
+  /** Drawn again when it is refused by chance (a 2-letter user name found in it). */
+  function tempPassword(username) {
+    let password;
+    for (let i = 0; i < 20; i += 1) {
+      password = `${randomCode(4)}-${randomCode(4)}-${randomCode(4)}-${randomCode(4)}`;
+      if (!passwordProblem(password, username)) break;
+    }
+    return password;
+  }
 
   router.post(
     '/api/users',
     async ({ auth: a, body, client }) => {
       notDisabled();
       const generated = !body?.password;
-      const password = generated ? tempPassword() : String(body.password);
+      const password = generated ? tempPassword(String(body?.username ?? '').trim()) : String(body.password);
       const user = await auth.createUser({ username: body?.username, password, role: body?.role ?? 'member' });
       auth.audit(msg('Compte créé ({role})', { role: ROLES[user.role].label }), { actor: a.user.username, target: user.username, ip: client.ip });
       return { user: auth.publicUser(user), password: generated ? password : undefined };
@@ -573,9 +581,9 @@ export function registerAuthRoutes(
 
   router.put(
     '/api/users/:id',
-    async ({ auth: a, params, body }) => {
+    async ({ auth: a, params, body, client }) => {
       notDisabled();
-      await auth.updateRoleOrStatus(params.id, { role: body?.role, disabled: body?.disabled }, a.user);
+      await auth.updateRoleOrStatus(params.id, { role: body?.role, disabled: body?.disabled }, a.user, client);
       return auth.publicUser(auth.findUser(params.id));
     },
     ADMIN,
@@ -587,7 +595,7 @@ export function registerAuthRoutes(
       notDisabled();
       const user = auth.mustFind(params.id);
       const generated = !body?.password;
-      const password = generated ? tempPassword() : String(body.password);
+      const password = generated ? tempPassword(user.username) : String(body.password);
       await auth.setPassword(user.id, password, { temporary: true });
       auth.audit(msg('Mot de passe réinitialisé'), { actor: a.user.username, target: user.username, ip: client.ip });
       return { password: generated ? password : undefined };
@@ -597,9 +605,9 @@ export function registerAuthRoutes(
 
   router.post(
     '/api/users/:id/reset-mfa',
-    async ({ auth: a, params }) => {
+    async ({ auth: a, params, client }) => {
       notDisabled();
-      await auth.resetMfa(params.id, a.user);
+      await auth.resetMfa(params.id, a.user, client);
       return auth.publicUser(auth.findUser(params.id));
     },
     ADMIN,
@@ -619,9 +627,9 @@ export function registerAuthRoutes(
 
   router.delete(
     '/api/users/:id',
-    async ({ auth: a, params }) => {
+    async ({ auth: a, params, client }) => {
       notDisabled();
-      await auth.deleteUser(params.id, a.user);
+      await auth.deleteUser(params.id, a.user, client);
       return { ok: true };
     },
     ADMIN,
@@ -631,7 +639,8 @@ export function registerAuthRoutes(
     '/api/security',
     async ({ auth: a, body, client }) => {
       notDisabled();
-      const requireMfa = body?.requireMfa === true;
+      const requireMfa = body?.requireMfa;
+      if (typeof requireMfa !== 'boolean') throw new ApiError(400, msg('Valeur « requireMfa » invalide.'));
       await auth.db.update((s) => {
         s.security = { ...s.security, requireMfa };
       });

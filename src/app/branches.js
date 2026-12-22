@@ -31,17 +31,23 @@ const SAFE = ['merged', 'empty'];
 /**
  * Where a branch stands:
  * - open: its pull request is open (nothing to do here);
- * - merged: its pull request was merged (the branch can go);
+ * - merged: its pull request was merged, nothing pushed since (the branch can go);
  * - empty: nothing more than the default branch (the branch can go);
  * - closed: its pull request was closed without merging;
- * - alone: commits without any pull request (work never proposed).
+ * - alone: commits without any pull request, or pushed after it was merged (work never proposed).
  */
 export function branchState(branch) {
   if (branch.pr?.state === 'OPEN') return 'open';
-  if (branch.pr?.state === 'MERGED') return 'merged';
+  if (branch.pr?.state === 'MERGED' && !branch.newer) return 'merged';
   if (branch.ahead === 0) return 'empty';
   if (branch.pr?.state === 'CLOSED') return 'closed';
   return 'alone';
+}
+
+/** Can `name` be a branch (git check-ref-format)? « .. » in it would reach another address of GitHub. */
+export function isBranchName(name) {
+  if (/[\u0000-\u0020\u007f~^:?*[\\]|\.\.|@\{/.test(name)) return false;
+  return name.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.') && !part.endsWith('.lock'));
 }
 
 /** @param {object} app - what the parts share (see ../app.js) */
@@ -178,6 +184,7 @@ export function installBranches(app) {
     if (integ.simulate || !integ.repoCreated) throw new ApiError(409, msg('Pas de dépôt réel pour cette intégration.'));
     const branch = String(body?.branch ?? '').trim();
     if (!branch || branch.length > 250) throw new ApiError(400, msg('Branche manquante.'));
+    if (!isBranchName(branch)) throw new ApiError(400, msg('Nom de branche invalide.'));
     if (branch === base(integ)) throw new ApiError(409, msg('{branch} est la branche principale du dépôt : elle ne se supprime pas.', { branch }));
     return { integ, branch };
   }

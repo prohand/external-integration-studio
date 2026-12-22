@@ -178,12 +178,12 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
   };
 
   /** A pull request opened by someone else (Dependabot…), with its checks. */
-  fake.addPull = (full, { title, author = 'dependabot[bot]', branch, checks = ['success'], conflict = false }) => {
+  fake.addPull = (full, { title, author = 'dependabot[bot]', branch, checks = ['success'], conflict = false, fork = null }) => {
     const repo = repoOf(full);
     const sha = fake.commitTo(full, branch, { [`${branch}.txt`]: 'x\n' }, title);
     const number = repo.issues.length + repo.pulls.length + 1;
     const pr = { number, title, state: 'open', draft: false, merged_at: null, created_at: now(), conflict,
-      head: { ref: branch, sha }, base: { ref: repo.default_branch }, user: { login: author, type: 'Bot' }, html_url: `${repo.html_url}/pull/${number}` };
+      head: { ref: branch, sha, repo: { full_name: fork ?? repo.full_name } }, base: { ref: repo.default_branch }, user: { login: author, type: 'Bot' }, html_url: `${repo.html_url}/pull/${number}` };
     repo.pulls.push(pr);
     repo.checkRuns ??= {};
     repo.checkRuns[sha] = checks.map((c, i) => ({ id: ++ids, name: `check-${i}`, status: c === 'running' ? 'in_progress' : 'completed', conclusion: c === 'running' ? null : c }));
@@ -315,10 +315,10 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
                 const pr = repo.pulls.filter((p) => p.head.ref === name).at(-1);
                 return {
                   name,
-                  target: { committedDate: fake.branchDates?.[`${repo.full_name}:${name}`] ?? now() },
+                  target: { oid: repo.refs[name], committedDate: fake.branchDates?.[`${repo.full_name}:${name}`] ?? now() },
                   compare: { behindBy: name === baseName ? 0 : ahead(name) },
                   associatedPullRequests: {
-                    nodes: pr ? [{ number: pr.number, url: pr.html_url, state: pr.state === 'open' ? 'OPEN' : pr.merged_at ? 'MERGED' : 'CLOSED' }] : [],
+                    nodes: pr ? [{ number: pr.number, url: pr.html_url, state: pr.state === 'open' ? 'OPEN' : pr.merged_at ? 'MERGED' : 'CLOSED', headRefOid: pr.state === 'open' ? repo.refs[name] : pr.head.sha }] : [],
                   },
                 };
               }),
@@ -718,7 +718,7 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
         draft: false,
         merged_at: null,
         created_at: now(),
-        head: { ref: body.head, sha: repo.refs[body.head] },
+        head: { ref: body.head, sha: repo.refs[body.head], repo: { full_name: repo.full_name } },
         user: { login: who },
         base: { ref: body.base },
         html_url: `${repo.html_url}/pull/${number}`,
@@ -732,6 +732,7 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
     if ((m = /^\/pulls\/(\d+)\/merge$/.exec(rest)) && method === 'PUT') {
       const pr = repo.pulls.find((p) => p.number === Number(m[1]));
       if (!pr || pr.state !== 'open') return { status: 405, body: { message: 'Pull Request is not mergeable' } };
+      if (body.sha && body.sha !== pr.head.sha) return { status: 409, body: { message: 'Head branch was modified. Review and try the merge again.' } };
       if (pr.conflict) return { status: 405, body: { message: 'Pull Request is not mergeable' } };
       pr.state = 'closed';
       pr.merged_at = now();
@@ -740,7 +741,8 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
     }
     if (rest === '/branches' && method === 'GET') return { body: Object.keys(repo.refs).map((name) => ({ name })) };
     if ((m = /^\/compare\/([^.]+)\.\.\.(.+)$/.exec(rest)) && method === 'GET') {
-      const info = repo.branchInfo[decodeURIComponent(m[2])];
+      const name = decodeURIComponent(m[2]);
+      const info = repo.branchInfo[name] ?? (repo.refs[name] ? { commits: [], files: [] } : null); // just created: nothing more
       if (!info) return { status: 404, body: { message: 'Not Found' } };
       return {
         body: {

@@ -4,6 +4,7 @@
 // only while a "Développement" page is open (see DevMonitor).
 // -----------------------------------------------------------------------------
 
+import { isFromRepo } from '../github.js';
 import { msg } from '../i18n.js';
 
 const CI_WORKFLOW = '.github/workflows/ci.yml';
@@ -18,6 +19,21 @@ export const LIVE_JOBS_MS = 55_000;
 const COMMENT_PAGES = 10;
 export const pullsPath = (integ) => `/repos/${integ.owner}/${integ.repoName}/pulls?state=all&per_page=50`;
 const MAX_ACTIVITY = 60;
+// Requests sent to Claude by the automatic loops, at most: to fix a failed CI, to go on after a stop.
+export const MAX_FIX_REQUESTS = 3;
+export const MAX_RESUMES = 3;
+// claude.yml runs on every comment of the repository: without « @claude », its job is skipped
+// at once. These runs say nothing of Claude's work.
+const RUNS_PER_PAGE = 20;
+const RUN_PAGES = 5;
+const NOT_CLAUDE = ['skipped', 'action_required'];
+// timeout-minutes of claude.yml: GitHub ends the run as « cancelled », like a person does.
+const RUN_TIMEOUT_MS = 60 * 60_000;
+// Subscription limit reached without the time of its end: the 5-hour window is the usual one.
+const LIMIT_WAIT_MS = 5 * 3600_000;
+// A CI that could not be started is asked again after this long (less than a pass of the
+// automatic end, more than the 20 s of the open page).
+export const DISPATCH_RETRY_MS = 4 * 60_000;
 const STOPPED = { failure: msg('échec'), cancelled: msg('annulé'), timed_out: msg('délai dépassé') };
 
 // --- parsing helpers (pure, tested) ---------------------------------------------------
@@ -147,30 +163,10 @@ export async function devSnapshot(gh, integ, memo = {}, known = {}) {
   if (lastRun) {
     const jobs = await jobsOf(gh, repo, lastRun, memo);
     snap.claudeRun = runView(lastRun, jobs);
-    if (lastRun.conclusion === 'failure') {
-      const { limit, maxTurns } = await failureOf(gh, repo, jobs, memo);
-      snap.claudeRun.stop = limit ? { reason: 'limit', resetAt: limit.resetAt } : maxTurns ? { reason: 'max-turns', turns: maxTurns.turns } : { reason: 'error' };
-      snap.alerts.push(
-        limit
-          ? {
-              kind: 'limit',
-              message: limit.resetAt
-                ? msg('Limite d’abonnement Claude atteinte : réessayez après {date}.', { date: new Date(limit.resetAt).toLocaleString('fr-FR') })
-                : msg('Limite d’abonnement Claude atteinte.'),
-              resetAt: limit.resetAt,
-              url: lastRun.html_url,
-            }
-          : maxTurns
-            ? {
-                kind: 'max-turns',
-                message: msg(
-                  'Claude a atteint la limite de {turns} tours avant d’avoir fini : « Relancer Claude » le fait reprendre (ou augmentez le nombre de tours dans Réglages, puis « Appliquer aux dépôts déjà lancés »).',
-                  { turns: maxTurns.turns },
-                ),
-                url: lastRun.html_url,
-              }
-            : { kind: 'claude-error', message: msg('La dernière exécution de Claude a échoué.'), url: lastRun.html_url },
-      );
+    const stop = await stopOf(gh, repo, lastRun, jobs, memo);
+    if (stop) {
+      snap.claudeRun.stop = stop;
+      snap.alerts.push(stopAlert(stop, lastRun));
     }
   }
   for (const run of claudeRuns) {
@@ -185,7 +181,7 @@ export async function devSnapshot(gh, integ, memo = {}, known = {}) {
   }
 
   // 3. Pull request and branch.
-  const pulls = await gh.get(pullsPath(integ));
+  const pulls = (await gh.get(pullsPath(integ))).filter((p) => isFromRepo(p, integ.owner, integ.repoName));
   // Claude's last plan names its branch: an older pull request (first version,
   // already merged) is not the one of its new work.
   const pr = snap.plan?.branch
@@ -290,16 +286,26 @@ export async function devSnapshot(gh, integ, memo = {}, known = {}) {
 }
 
 /**
- * Claude's last runs (workflow claude.yml), newest first. No call for a
+ * Claude's last runs (workflow claude.yml), the ones not over yet first (two can run at once,
+ * on two issues), then the newest. The runs without Claude (NOT_CLAUDE) are left out. No call for a
  * repository without Claude: its 404 would be counted in the quota each time
  * (GitHub gives no ETag on a 404).
  */
 export async function claudeRunsOf(gh, integ) {
   if (integ.claude === false) return [];
-  return gh
-    .get(`/repos/${integ.owner}/${integ.repoName}/actions/workflows/claude.yml/runs?per_page=5`, { missFor: MISS_MS })
-    .then((d) => d.workflow_runs ?? [])
-    .catch((err) => (err.status === 404 ? [] : Promise.reject(err)));
+  const path = `/repos/${integ.owner}/${integ.repoName}/actions/workflows/claude.yml/runs?per_page=${RUNS_PER_PAGE}`;
+  try {
+    // The next page only when a whole page holds none of Claude's.
+    for (let page = 1; page <= RUN_PAGES; page += 1) {
+      const list = (await gh.get(page === 1 ? path : `${path}&page=${page}`, { missFor: MISS_MS })).workflow_runs ?? [];
+      const runs = list.filter((r) => !NOT_CLAUDE.includes(r.conclusion));
+      if (runs.length || list.length < RUNS_PER_PAGE) return [...runs.filter((r) => r.status !== 'completed'), ...runs.filter((r) => r.status === 'completed')];
+    }
+    return [];
+  } catch (err) {
+    if (err.status === 404) return [];
+    throw err;
+  }
 }
 
 function excerpt(body) {
@@ -324,15 +330,20 @@ async function jobsOf(gh, repo, run, memo) {
   return jobs;
 }
 
-/** Why Claude's failed run stopped, read once per job in its log: { limit, maxTurns }. */
+/** A log that may be read later (limit, network, GitHub down), not one that is gone or refused. */
+const temporary = (err) => !err.status || err.status >= 500 || err.status === 429 || Boolean(err.rateLimit || err.retryAfter);
+
+/** Why Claude's failed run stopped, read once per job in its log: { limit, maxTurns, unread (error: not known yet) }. */
 async function failureOf(gh, repo, jobs, memo) {
   memo.logs ??= new Map();
   for (const job of jobs.filter((j) => j.conclusion === 'failure')) {
     if (!memo.logs.has(job.id)) {
-      const log = await gh
-        .request('GET', `${repo}/actions/jobs/${job.id}/logs`, { raw: true, accept: '*/*' })
-        .then((r) => String(r.data ?? '').slice(-200_000))
-        .catch(() => '');
+      let log = '';
+      try {
+        log = String((await gh.request('GET', `${repo}/actions/jobs/${job.id}/logs`, { raw: true, accept: '*/*' })).data ?? '').slice(-200_000);
+      } catch (err) {
+        if (temporary(err)) return { limit: null, maxTurns: null, unread: err.message }; // not remembered: read again next time
+      }
       memo.logs.set(job.id, { limit: detectUsageLimit(log), maxTurns: detectMaxTurns(log) });
     }
     const found = memo.logs.get(job.id);
@@ -342,29 +353,84 @@ async function failureOf(gh, repo, jobs, memo) {
 }
 
 /**
- * Why a completed Claude run stopped: { reason: 'limit', resetAt } |
- * { reason: 'max-turns', turns } | { reason: 'error' }; null when it succeeded.
+ * Why a completed Claude run stopped before the end, null when it succeeded:
+ * { reason: 'limit', resetAt (said by Claude, or null), until (when to go on) } |
+ * { reason: 'max-turns', turns } | { reason: 'timeout' } | { reason: 'cancelled' } (by a person) |
+ * { reason: 'error', unread (its log could not be read for now: the reason is not known) }.
  */
-export async function claudeStop(gh, integ, run, memo = {}) {
-  if (!run || run.status !== 'completed' || run.conclusion !== 'failure') return null;
-  const repo = `/repos/${integ.owner}/${integ.repoName}`;
-  const jobs = await jobsOf(gh, repo, run, memo);
-  const { limit, maxTurns } = await failureOf(gh, repo, jobs, memo);
-  if (limit) return { reason: 'limit', resetAt: limit.resetAt };
+async function stopOf(gh, repo, run, jobs, memo) {
+  if (run.status !== 'completed' || run.conclusion === 'success') return null;
+  if (run.conclusion === 'timed_out') return { reason: 'timeout' };
+  if (run.conclusion === 'cancelled') return { reason: durationMs(run.run_started_at ?? run.created_at, run.updated_at) >= RUN_TIMEOUT_MS ? 'timeout' : 'cancelled' };
+  const { limit, maxTurns, unread } = await failureOf(gh, repo, jobs, memo);
+  if (limit) return { reason: 'limit', resetAt: limit.resetAt, until: limit.resetAt ?? new Date(new Date(run.updated_at).getTime() + LIMIT_WAIT_MS).toISOString() };
   if (maxTurns) return { reason: 'max-turns', turns: maxTurns.turns };
-  return { reason: 'error' };
+  return { reason: 'error', ...(unread ? { unread } : {}) };
+}
+
+/** stopOf() for a run read alone. */
+export async function claudeStop(gh, integ, run, memo = {}) {
+  if (!run || run.status !== 'completed' || run.conclusion === 'success') return null;
+  const repo = `/repos/${integ.owner}/${integ.repoName}`;
+  return stopOf(gh, repo, run, await jobsOf(gh, repo, run, memo), memo);
+}
+
+/** What the automatic loops do of a stop: 'resume', 'wait' (limit not over) or 'stopped' (needs a person). */
+export function afterStop(stop, resumes, max) {
+  if (stop.unread) throw new Error(msg('Journal de Claude illisible pour l’instant : {error}', { error: stop.unread }));
+  if (['error', 'cancelled'].includes(stop.reason) || resumes >= max) return 'stopped';
+  return stop.reason === 'limit' && new Date(stop.until) > new Date() ? 'wait' : 'resume';
+}
+
+/** The alert of the « Développement » tab for a stop. */
+function stopAlert(stop, run) {
+  const url = run.html_url;
+  if (stop.reason === 'limit') {
+    return {
+      kind: 'limit',
+      message: stop.resetAt
+        ? msg('Limite d’abonnement Claude atteinte : réessayez après {date}.', { date: new Date(stop.resetAt).toLocaleString('fr-FR') })
+        : msg('Limite d’abonnement Claude atteinte.'),
+      resetAt: stop.resetAt,
+      url,
+    };
+  }
+  if (stop.reason === 'max-turns') {
+    return {
+      kind: 'max-turns',
+      message: msg(
+        'Claude a atteint la limite de {turns} tours avant d’avoir fini : « Relancer Claude » le fait reprendre (ou augmentez le nombre de tours dans Réglages, puis « Appliquer aux dépôts déjà lancés »).',
+        { turns: stop.turns },
+      ),
+      url,
+    };
+  }
+  const message = {
+    timeout: msg('La dernière exécution de Claude a dépassé la durée maximale avant d’avoir fini : « Relancer Claude » le fait reprendre.'),
+    cancelled: msg('La dernière exécution de Claude a été annulée avant la fin : « Relancer Claude » le fait reprendre.'),
+  }[stop.reason];
+  return { kind: 'claude-error', message: message ?? msg('La dernière exécution de Claude a échoué.'), url };
 }
 
 /**
  * Pushes from GITHUB_TOKEN do not start other workflows: the CI of Claude's
- * branch is started here (workflow_dispatch added at launch), once per commit.
+ * branch is started here (workflow_dispatch added at launch), once per commit
+ * (again after DISPATCH_RETRY_MS when GitHub refused).
  * Returns true when a run was requested.
  */
 export async function ensureBranchCi(gh, integ, snap, memo = {}) {
   if (!snap.branch || !snap.ci || snap.ci.status !== 'none' || !snap.ci.headSha) return false;
   memo.dispatched ??= new Set();
-  if (memo.dispatched.has(snap.ci.headSha)) return false;
-  memo.dispatched.add(snap.ci.headSha);
-  await gh.post(`/repos/${integ.owner}/${integ.repoName}/actions/workflows/ci.yml/dispatches`, { ref: snap.branch });
+  const sha = snap.ci.headSha;
+  if (memo.dispatched.has(sha)) return false;
+  if (memo.dispatchFailed?.sha === sha && Date.now() - memo.dispatchFailed.at < DISPATCH_RETRY_MS) return false;
+  memo.dispatched.add(sha);
+  try {
+    await gh.post(`/repos/${integ.owner}/${integ.repoName}/actions/workflows/ci.yml/dispatches`, { ref: snap.branch });
+  } catch (err) {
+    memo.dispatched.delete(sha);
+    memo.dispatchFailed = { sha, at: Date.now() };
+    throw err;
+  }
   return true;
 }

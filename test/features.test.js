@@ -200,7 +200,7 @@ test('« Mes intégrations » lists what each repository lacks and asks Claude t
       }),
     });
     gh.repos.get(REPO).pulls.push({
-      number: 9, state: 'open', head: { ref: branch }, base: { ref: 'main' }, html_url: `https://github.com/${REPO}/pull/9`,
+      number: 9, state: 'open', head: { ref: branch, repo: { full_name: REPO } }, base: { ref: 'main' }, html_url: `https://github.com/${REPO}/pull/9`,
     });
     const after = (await world.call('GET', 'features?force=1')).body[id];
     assert.deepEqual(after.missing, []);
@@ -240,7 +240,7 @@ test('published integration: Claude’s branch without pull request is read, the
 
     // An old merged pull request of Claude (first version) is not taken for the new work.
     repo.pulls.push({
-      number: 50, state: 'closed', merged_at: '2026-01-01T00:00:00Z', head: { ref: 'claude/issue-1-20260101-0000', sha: 'old' },
+      number: 50, state: 'closed', merged_at: '2026-01-01T00:00:00Z', head: { ref: 'claude/issue-1-20260101-0000', sha: 'old', repo: { full_name: REPO } },
       base: { ref: 'main' }, html_url: `https://github.com/${REPO}/pull/50`,
     });
     assert.equal((await world.call('POST', `launches/${id}/features/request`)).status, 200);

@@ -13,6 +13,8 @@ import { ApiError } from '../web.js';
 import { inLang, msg, msgn } from '../i18n.js';
 
 export const ACTIONS_BRANCH = 'studio/actions-a-jour';
+// Commits made by updateActions(), in French or in English.
+const OWN_COMMIT = /^ci: [\w-]+\.yml, (?:actions à jour|actions updated) \(/;
 const UPDATE_MAX = 10; // repositories per request (the page sends them by packs)
 
 /** @param {object} app - what the parts share (see ../app.js) */
@@ -116,7 +118,18 @@ export function installInsights(app) {
     const changes = actionsBehind(files, wanted);
     const existing = await gh.request('GET', `${repo}/git/ref/heads/${ACTIONS_BRANCH}`, { allow: [404] });
     if (existing.status !== 404) {
-      return { status: 'skipped', message: msg('la branche {branch} existe déjà : fusionnez ou fermez sa pull request d’abord', { branch: ACTIONS_BRANCH }) };
+      const open = await gh.get(`${repo}/pulls?state=open&head=${encodeURIComponent(`${integ.owner}:${ACTIONS_BRANCH}`)}&per_page=1`);
+      if (!Array.isArray(open) || !open.length) {
+        // Left by a try that failed before its pull request, or by a pull request closed since: made
+        // again from the default branch, unless someone else's commits are on it.
+        const { commits = [], ahead_by: ahead } = await gh.get(`${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(ACTIONS_BRANCH)}`);
+        if (commits.length < (ahead ?? 0) || !commits.every((c) => OWN_COMMIT.test(c.commit?.message ?? ''))) {
+          return { status: 'skipped', message: msg('la branche {branch} contient d’autres commits : supprimez-la d’abord', { branch: ACTIONS_BRANCH }) };
+        }
+        await gh.request('DELETE', `${repo}/git/refs/heads/${ACTIONS_BRANCH}`, { allow: [404, 422] });
+      } else {
+        return { status: 'skipped', message: msg('la branche {branch} existe déjà : fusionnez ou fermez sa pull request d’abord', { branch: ACTIONS_BRANCH }) };
+      }
     }
     const head = await gh.get(`${repo}/git/ref/heads/${encodeURIComponent(base)}`);
     await gh.post(`${repo}/git/refs`, { ref: `refs/heads/${ACTIONS_BRANCH}`, sha: head.object.sha });
