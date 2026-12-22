@@ -3,7 +3,7 @@
 // follow screen and the entry point of the page (showFollow).
 // -----------------------------------------------------------------------------
 
-import { api, emptyState, errorBox, extLink, formatDate, h, keepFocus, loading, navId, notify, notifyError, setView } from '../ui.js';
+import { api, emptyState, errorBox, extLink, formatDate, h, hold, keepFocus, keyed, loading, navId, notify, notifyError, release, setView } from '../ui.js';
 import { fmtTime } from './shared.js';
 import { serviceProblem } from './services.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
@@ -114,7 +114,7 @@ function card(title, ...children) {
 }
 
 async function devAction(path, body, button) {
-  if (button) button.disabled = true;
+  hold(button);
   try {
     const res = await api(`launches/${follow.integ.id}/dev/${path}`, { method: 'POST', body });
     if (res.simulated) notify(t('Mode simulation (DRY_RUN) : rien n’a été envoyé.'), { tone: 'warn' });
@@ -123,7 +123,7 @@ async function devAction(path, body, button) {
     notifyError(err.message);
     return null;
   } finally {
-    if (button) button.disabled = false;
+    release(button);
   }
 }
 
@@ -268,7 +268,7 @@ export function renderDev() {
         ? h(
             'div',
             {},
-            h(
+            keyed(`dev-retry:${follow.integ?.id}`, h(
               'button',
               {
                 class: 'button button-primary small',
@@ -277,7 +277,7 @@ export function renderDev() {
                 onclick: (e) => devAction('retry', {}, e.currentTarget),
               },
               t('Relancer Claude'),
-            ),
+            )),
           )
         : null,
     ),
@@ -366,7 +366,7 @@ export function renderDev() {
           h('p', { class: 'muted' }, snap.branch ? t('Pas encore de pull request pour cette branche.') : t('Pas encore de branche de travail.')),
           ciLine,
           snap.branch
-            ? h('button', { class: 'button small', type: 'button', onclick: (e) => devAction('pr', {}, e.currentTarget) }, t('Ouvrir la PR'))
+            ? keyed(`dev-pr:${follow.integ?.id}`, h('button', { class: 'button small', type: 'button', onclick: (e) => devAction('pr', {}, e.currentTarget) }, t('Ouvrir la PR')))
             : null,
         ],
   );

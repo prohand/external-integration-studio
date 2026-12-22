@@ -3,7 +3,7 @@
 // Its "Développement" tab and the page itself (showFollow) are in dev.js.
 // -----------------------------------------------------------------------------
 
-import { api, ask, extLink, formatDate, h, icon, notifyError, pageHead, setView } from '../ui.js';
+import { api, ask, extLink, formatDate, h, icon, navId, notifyError, pageHead, setView } from '../ui.js';
 import { OVERALL_LABELS, phaseBadge, renderChecks, statusBadge } from './shared.js';
 import { closeDevStream, openDevStream, refreshFollow, renderDev } from './dev.js';
 import { locale, t, tn, ts } from '../i18n.js';
@@ -157,7 +157,8 @@ function renderPublish(integ) {
         : failed
           ? t('Refait toute la publication depuis le début, sur le code actuel de la branche principale')
           : null,
-      onclick: async (e) => {
+      onclick: async () => {
+        const nav = navId();
         const what = integ.release
           ? t('Publier « {name} » dans le store Gladys (nouvelle version après la v{version}) ?', { name: integ.displayName, version: integ.release.version })
           : t('Publier « {name} » dans le store Gladys ?', { name: integ.displayName });
@@ -174,7 +175,9 @@ function renderPublish(integ) {
         }
         button.disabled = true;
         try {
-          follow.integ = await api(`launches/${integ.id}/publish`, { method: 'POST' });
+          const started = await api(`launches/${integ.id}/publish`, { method: 'POST' });
+          if (nav !== navId()) return; // another page opened meanwhile (maybe another integration)
+          follow.integ = started;
           renderFollow();
         } catch (err) {
           notifyError(err.message);

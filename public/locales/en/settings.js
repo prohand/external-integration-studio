@@ -193,8 +193,8 @@ export default {
   'Un message est envoyé hors de l’appli quand quelque chose demande votre attention : Claude arrêté sur une erreur ou sur la limite de l’abonnement, CI encore en échec après 3 demandes de correction, publication en échec, quota GitHub presque épuisé, sauvegarde en échec, jeton GitHub ou Claude qui expire dans moins de 7 jours. La même alerte part une fois par jour au plus. Les mêmes alertes arrivent aussi en notification sur les appareils où elles sont activées (Mon compte → Notifications).':
     'A message is sent outside the app when something needs your attention: Claude stopped on an error or on the plan limit, CI still failing after 3 fix requests, publishing failed, GitHub quota almost used up, backup failed, GitHub or Claude token expiring in less than 7 days. The same alert is sent once a day at most. The same alerts also arrive as notifications on the devices where they are turned on (My account → Notifications).',
   'Adresse des alertes': 'Alerts address',
-  'ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée (réglée : {hint}). Vide = pas d’alerte.':
-    'ntfy: the topic address (e.g. https://ntfy.sh/my-topic). Webhook: its full address. Never shown again (set: {hint}). Empty = no alerts.',
+  'ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée (réglée : {hint}). « Effacer » pour ne plus recevoir d’alerte.':
+    'ntfy: the topic address (e.g. https://ntfy.sh/my-topic). Webhook: its full address. Never shown again (set: {hint}). “Clear” to stop receiving alerts.',
   'ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée. Vide = pas d’alerte.':
     'ntfy: the topic address (e.g. https://ntfy.sh/my-topic). Webhook: its full address. Never shown again. Empty = no alerts.',
   Format: 'Format',

@@ -24,6 +24,8 @@ export default {
   'Ils remplacent la double authentification si vous perdez votre téléphone ou votre clé. Chaque code ne sert qu’une fois.':
     'They replace two-factor authentication if you lose your phone or your key. Each code works only once.',
   Copié: 'Copied',
+  'Copie refusée par le navigateur : sélectionnez le texte et copiez-le à la main.': 'The browser refused to copy: select the text and copy it by hand.',
+  'Copie refusée par le navigateur : ouvrez le lien, ou scannez le QR code.': 'The browser refused to copy: open the link, or scan the QR code.',
   Copier: 'Copy',
 
   // Top bar, login, setup

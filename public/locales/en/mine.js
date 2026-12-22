@@ -231,6 +231,10 @@ export default {
   '{n} dépôt non lu (GitHub n’a pas répondu).': '{n} repository not read (GitHub did not answer).',
   '{n} dépôts non lus (GitHub n’a pas répondu).': '{n} repositories not read (GitHub did not answer).',
   'Ouvrir les {n} pull requests': 'Open the {n} pull requests',
+  'Le message ne correspond plus à la sélection :': 'The message no longer matches the selection:',
+  '{names} : encore dans le texte, mais pas coché.': '{names}: still in the text, but not ticked.',
+  '{names} : coché, mais absent du texte.': '{names}: ticked, but not in the text.',
+  'Corrigez le texte avant de poster.': 'Correct the text before posting.',
 
   // views/services.js
   normal: 'normal',

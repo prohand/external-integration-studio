@@ -63,7 +63,7 @@ export function extLink(href, label) {
 }
 
 export async function api(path, { method = 'GET', body } = {}) {
-  const response = await fetch(`api/${path}`, {
+  const request = {
     method,
     headers: {
       accept: 'application/json',
@@ -71,6 +71,10 @@ export async function api(path, { method = 'GET', body } = {}) {
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+  };
+  // No answer at all (no `status` on the error): said in the language of the page, not of the browser.
+  const response = await fetch(`api/${path}`, request).catch(() => {
+    throw new Error(t('Serveur injoignable : vérifiez la connexion, puis réessayez.'));
   });
   const data = await response.json().catch(() => ({}));
   const loggedOut = response.status === 401 && data.details?.login;
@@ -91,12 +95,88 @@ export function formatDate(iso) {
   return new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
 }
 
+/** Copies a text; false when the browser refuses (no clipboard over plain HTTP: the older command is tried). */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const back = document.activeElement;
+    const area = h('textarea', { class: 'visually-hidden', readonly: true, 'aria-hidden': 'true' });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    let done = false;
+    try {
+      done = document.execCommand('copy');
+    } catch {
+      /* not supported either */
+    }
+    area.remove();
+    back?.focus({ preventScroll: true });
+    return done;
+  }
+}
+
+// --- buttons redrawn while their action runs ----------------------------------------
+
+const running = new Map(); // key of a button -> its text while its action runs (null: unchanged)
+const before = new WeakMap(); // button -> { nodes, disabled } before its action
+
+function showRunning(button, text) {
+  if (!before.has(button)) before.set(button, { nodes: [...button.childNodes], disabled: button.disabled });
+  button.disabled = true;
+  if (text) button.textContent = text;
+}
+
+const twins = (button) => (button.dataset.key ? new Set([button, ...document.querySelectorAll(`[data-key="${CSS.escape(button.dataset.key)}"]`)]) : [button]);
+
+/**
+ * Names a control: a redraw gives the focus back to the new one (keepFocus), and a
+ * button drawn again while its action runs (hold) stays disabled, with its progress.
+ */
+export function keyed(key, el) {
+  el.dataset.key = key;
+  if (running.has(key)) showRunning(el, running.get(key));
+  return el;
+}
+
+/** The action of a button starts, or goes on: disabled, `text` shown instead of its own. */
+export function hold(button, text = null) {
+  if (!button) return;
+  if (button.dataset.key) running.set(button.dataset.key, text);
+  for (const b of twins(button)) showRunning(b, text);
+}
+
+/** The action of a button is over. */
+export function release(button) {
+  if (!button) return;
+  if (button.dataset.key) running.delete(button.dataset.key);
+  for (const b of twins(button)) {
+    const was = before.get(b);
+    if (!was) continue;
+    b.disabled = was.disabled;
+    b.replaceChildren(...was.nodes);
+    before.delete(b);
+  }
+}
+
+/** Finds a control (keyed) or a link of the page again after a redraw: selector and rank. */
+function placeOf(el) {
+  const selector = el?.dataset?.key
+    ? `[data-key="${CSS.escape(el.dataset.key)}"]`
+    : el?.tagName === 'A' && el.hasAttribute('href') ? `#view a[href="${CSS.escape(el.getAttribute('href'))}"]` : null;
+  return selector && { selector, rank: [...document.querySelectorAll(selector)].indexOf(el) };
+}
+
 /**
  * Runs a redraw, then gives the focus back to the field that had it (caret included)
- * when that field is still on the page: moved by the redraw, not rebuilt.
+ * when that field is still on the page: moved by the redraw, not rebuilt. A control
+ * rebuilt (keyed, or a link): the focus goes to the new one.
  */
 export function keepFocus(redraw) {
   const active = document.activeElement;
+  const place = placeOf(active);
   let range = null;
   try {
     if (typeof active?.selectionStart === 'number') range = [active.selectionStart, active.selectionEnd, active.selectionDirection];
@@ -105,7 +185,12 @@ export function keepFocus(redraw) {
   }
   const scroll = active?.scrollTop;
   redraw();
-  if (!active || active === document.body || !active.isConnected || document.activeElement === active) return;
+  if (!active || active === document.body || document.activeElement === active) return;
+  if (!active.isConnected) {
+    // Nothing else took the focus meanwhile.
+    if (place && document.activeElement === document.body) document.querySelectorAll(place.selector)[place.rank]?.focus({ preventScroll: true });
+    return;
+  }
   active.focus({ preventScroll: true });
   try {
     if (range) active.setSelectionRange(...range);

@@ -193,6 +193,7 @@ export default {
   'Message « Je prends : » posté sur le forum avant les lancements, pour {integrations} : {link}':
     '“Je prends :” (I’ll take it) post published on the forum before the launches, for {integrations}: {link}',
   'message n° {number}': 'post #{number}',
+  'en attente de validation par un modérateur': 'waiting for a moderator’s approval',
   'Alertes de sécurité à activer à la main (Watch → Custom → Security alerts) sur {repos} du lot : la liste est dans {link}.':
     'Security alerts to turn on by hand (Watch → Custom → Security alerts) on {repos} of the batch: the list is in {link}.',
   '{n} dépôt': '{n} repository',

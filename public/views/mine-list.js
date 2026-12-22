@@ -3,7 +3,7 @@
 // « Demander à Claude » (features) actions, « Jeton Claude » and « Brancher Claude ».
 // -----------------------------------------------------------------------------
 
-import { api, ask, emptyState, extLink, formatDate, h, notify, notifyError } from '../ui.js';
+import { api, ask, emptyState, extLink, formatDate, h, hold, keepFocus, keyed, navId, notify, notifyError, release } from '../ui.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
 import { authDisabled } from '../auth.js';
 import { normalize, phaseBadge, state } from './shared.js';
@@ -82,7 +82,7 @@ export function claudeStopped(integ) {
 /** « Relancer Claude » after a stop: a message on the tracking issue, asking it to go on. */
 export async function retryClaude(integ, button) {
   if (!(await ask(t('Relancer Claude sur « {name} » ? Il reprend là où il s’est arrêté (un message dans l’issue de suivi).', { name: integ.displayName }), { ok: t('Relancer') }))) return;
-  if (button) button.disabled = true;
+  hold(button);
   try {
     const done = await api(`launches/${integ.id}/dev/retry`, { method: 'POST' });
     notify(done.simulated ? t('Mode simulation : rien n’a été envoyé.') : t('Claude relancé : il reprend son travail.'), { title: integ.displayName, tone: done.simulated ? 'warn' : 'ok' });
@@ -92,7 +92,8 @@ export async function retryClaude(integ, button) {
     }
   } catch (err) {
     notifyError(err.message);
-    if (button) button.disabled = false;
+  } finally {
+    release(button);
   }
 }
 
@@ -138,13 +139,12 @@ export async function claudeRepos(kind, list, button) {
   const token = t('votre jeton Claude (votre abonnement)');
   const what = list.length === 1 ? t('« {name} »', { name: list[0].displayName }) : tn(list.length, '{n} intégration', '{n} intégrations');
   if (!(await ask(action.question(what, token), { ok: action.ok }))) return;
-  const label = button?.textContent;
-  if (button) button.disabled = true;
+  hold(button);
   const results = [];
   let stopped = null;
   try {
     for (let n = 0; n < list.length && !stopped; n += CLAUDE_REPO_PACK) {
-      if (button && list.length > 1) button.textContent = t('En cours… {done}/{total}', { done: n, total: list.length });
+      if (list.length > 1) hold(button, t('En cours… {done}/{total}', { done: n, total: list.length }));
       const done = await api(action.path, { method: 'POST', body: { ids: list.slice(n, n + CLAUDE_REPO_PACK).map((i) => i.id) } });
       if (done.simulated) {
         notify(t('Mode simulation : rien n’a été modifié sur GitHub.'), { tone: 'warn' });
@@ -156,10 +156,7 @@ export async function claudeRepos(kind, list, button) {
   } catch (err) {
     notifyError(err.message);
   } finally {
-    if (button?.isConnected) {
-      button.disabled = false;
-      button.textContent = label;
-    }
+    release(button);
   }
   if (!results.length) return;
   const bad = results.filter((r) => ['error', 'warning'].includes(r.status));
@@ -218,10 +215,9 @@ export async function finishMany(item) {
 
 /** Runs `fn` on each integration, one by one; the button shows the progress. */
 export async function runBatch(button, list, fn) {
-  button.disabled = true;
   const lines = [];
   for (const [n, integ] of list.entries()) {
-    button.textContent = t('En cours… {done}/{total}', { done: n + 1, total: list.length });
+    hold(button, t('En cours… {done}/{total}', { done: n + 1, total: list.length }));
     try {
       lines.push(t('{mark} {name} : {message}', { mark: '✓', name: integ.displayName, message: await fn(integ) }));
     } catch (err) {
@@ -229,6 +225,7 @@ export async function runBatch(button, list, fn) {
     }
   }
   await loadMineFeatures({ force: true });
+  release(button);
   const text = lines.join('\n');
   // A failure can be on a line of its own, or inside a batch (« ✓ Lot : » then « ✗ … »).
   notify(text, { tone: /^\s*✗/m.test(text) ? 'warn' : 'ok' });
@@ -347,7 +344,7 @@ function claudeLine(integ) {
 
 /** Posts the @claude request; returns true when done. */
 async function askFeatures(integ, button, { quiet = false } = {}) {
-  if (button) button.disabled = true;
+  hold(button);
   try {
     const done = await api(`launches/${integ.id}/features/request`, { method: 'POST' });
     if (done.simulated) {
@@ -358,8 +355,9 @@ async function askFeatures(integ, button, { quiet = false } = {}) {
     return true;
   } catch (err) {
     if (!quiet) notifyError(err.message);
-    if (button) button.disabled = false;
     return false;
+  } finally {
+    release(button);
   }
 }
 
@@ -370,10 +368,10 @@ function mineRow(integ) {
   const finishable = canFinish(integ);
   const stopped = claudeStopped(integ);
   const retryButton = stopped
-    ? h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => retryClaude(integ, e.currentTarget) }, t('Relancer Claude'))
+    ? keyed(`retry:${integ.id}`, h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => retryClaude(integ, e.currentTarget) }, t('Relancer Claude')))
     : null;
   const askButton = !stopped && canAskFeatures(integ)
-    ? h(
+    ? keyed(`ask:${integ.id}`, h(
         'button',
         {
           class: `button small${mine.features[integ.id].request || finishable ? '' : ' button-primary'}`,
@@ -387,11 +385,11 @@ function mineRow(integ) {
           },
         },
         mine.features[integ.id].request ? t('Redemander à Claude') : t('Demander à Claude'),
-      )
+      ))
     : null;
   // No claude.yml: « Brancher Claude » first (« Demander à Claude » needs it).
   const connectButton = !stopped && !integ.claude && claudeTarget(integ)
-    ? h(
+    ? keyed(`connect:${integ.id}`, h(
         'button',
         {
           class: `button small${toComplete(integ) && !finishable ? ' button-primary' : ''}`,
@@ -400,10 +398,10 @@ function mineRow(integ) {
           onclick: (e) => claudeRepos('connect', [integ], e.currentTarget),
         },
         t('Brancher Claude'),
-      )
+      ))
     : null;
   const tokenButton = integ.claude && claudeTarget(integ)
-    ? h(
+    ? keyed(`secret:${integ.id}`, h(
         'button',
         {
           class: 'button small button-ghost',
@@ -412,10 +410,10 @@ function mineRow(integ) {
           onclick: (e) => claudeRepos('secret', [integ], e.currentTarget),
         },
         t('Jeton Claude'),
-      )
+      ))
     : null;
   const finish = finishable
-    ? h(
+    ? keyed(`finish:${integ.id}`, h(
         'button',
         {
           class: 'button small button-primary',
@@ -423,18 +421,19 @@ function mineRow(integ) {
           title: t('Ouvre la pull request de Claude, lance sa CI, la fusionne quand elle est verte, puis publie la nouvelle version (suivi automatique toutes les 2 minutes)'),
           onclick: async (e) => {
             const button = e.currentTarget;
-            button.disabled = true;
+            hold(button);
             try {
               notify(await finishOne(integ), { title: integ.displayName, tone: 'ok' });
               await loadMineFeatures({ force: true });
             } catch (err) {
               notifyError(err.message);
-              button.disabled = false;
+            } finally {
+              release(button);
             }
           },
         },
         t('Terminer'),
-      )
+      ))
     : null;
   // Removed from the list only: nothing is done on GitHub (simulation, repository
   // deleted on GitHub, or a duplicate / a repository not to follow here).
@@ -446,6 +445,7 @@ function mineRow(integ) {
       type: 'button',
       title: integ.simulate || gone ? null : t('Retire l’intégration de cette liste. Le dépôt reste sur GitHub, rien n’y est changé.'),
       onclick: async () => {
+        const nav = navId();
         const vars = { name: integ.displayName, repo: `${integ.owner}/${integ.repoName}` };
         const question = integ.simulate
           ? t('Oublier la simulation « {name} » ?', vars)
@@ -458,7 +458,7 @@ function mineRow(integ) {
         if (!(await ask(question, { ok: integ.simulate ? t('Oublier') : t('Retirer'), danger: true }))) return;
         try {
           await api(`launches/${integ.id}`, { method: 'DELETE' });
-          showMine();
+          if (nav === navId()) showMine();
         } catch (err) {
           notifyError(err.message);
         }
@@ -562,8 +562,11 @@ function scrollHint(bar) {
 
 /** Filter tabs, table and pages: redrawn when filters or features change. */
 export function renderMineList() {
+  if (document.getElementById('mine-list')) keepFocus(drawMineList);
+}
+
+function drawMineList() {
   const host = document.getElementById('mine-list');
-  if (!host) return;
   const list = mine.list;
   const base = list.filter((i) => mineMatches(i, { ignorePhase: true }));
   const count = (phase) => base.filter((i) => phaseOf(i) === phase).length;
@@ -586,7 +589,7 @@ export function renderMineList() {
   if (tabsHost) {
     tabsHost.replaceChildren(
       ...tabs.map((tab) =>
-        h(
+        keyed(`mine-tab:${tab.key}`, h(
           'button',
           {
             type: 'button',
@@ -600,7 +603,7 @@ export function renderMineList() {
           },
           tab.label,
           h('span', { class: `seg-count${tab.key === 'error' && tab.n ? ' is-error' : ''}` }, String(tab.n)),
-        ),
+        )),
       ),
     );
     scrollHint(tabsHost);
@@ -664,9 +667,9 @@ export function renderMineList() {
               ? h(
                   'span',
                   { class: 'row' },
-                  h('button', { class: 'button small', type: 'button', disabled: mine.page === 0, onclick: go(mine.page - 1) }, t('Précédent')),
+                  keyed('page:prev', h('button', { class: 'button small', type: 'button', disabled: mine.page === 0, onclick: go(mine.page - 1) }, t('Précédent'))),
                   h('span', { class: 'muted small' }, t('Page {page} / {pages}', { page: mine.page + 1, pages })),
-                  h('button', { class: 'button small', type: 'button', disabled: mine.page >= pages - 1, onclick: go(mine.page + 1) }, t('Suivant')),
+                  keyed('page:next', h('button', { class: 'button small', type: 'button', disabled: mine.page >= pages - 1, onclick: go(mine.page + 1) }, t('Suivant'))),
                 )
               : null,
           ),

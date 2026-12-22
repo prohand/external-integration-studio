@@ -2,7 +2,7 @@
 // « Issues et PR » page, and its counter in the menu.
 // -----------------------------------------------------------------------------
 
-import { api, ask, emptyState, errorBox, extLink, h, icon, loading, navId, notify, notifyError, pageHead, setView, statTiles } from '../ui.js';
+import { api, ask, emptyState, errorBox, extLink, h, icon, keepFocus, keyed, loading, navId, notify, notifyError, pageHead, setView, statTiles } from '../ui.js';
 import { currentUser } from '../auth.js';
 import { fmtTime, normalize } from './shared.js';
 import { locale, t, tn, ts } from '../i18n.js';
@@ -129,8 +129,11 @@ function threadRow(th) {
 }
 
 function renderThreadsList() {
+  if (document.getElementById('threads-list') && threads.data) keepFocus(drawThreadsList);
+}
+
+function drawThreadsList() {
   const host = document.getElementById('threads-list');
-  if (!host || !threads.data) return;
   const base = threads.data.items.filter((th) => threadMatches(th, { ignoreKind: true }));
   const counts = {
     all: base.length,
@@ -142,7 +145,7 @@ function renderThreadsList() {
   if (tabs) {
     tabs.replaceChildren(
       ...[['all', t('Tout')], ['issue', t('Issues')], ['pr', t('Pull requests')], ['unanswered', t('Sans réponse')]].map(([key, label]) =>
-        h('button', {
+        keyed(`threads-tab:${key}`, h('button', {
           type: 'button',
           class: 'seg-item',
           'aria-pressed': String(threads.kind === key),
@@ -150,7 +153,7 @@ function renderThreadsList() {
             threads.kind = key;
             renderThreadsList();
           },
-        }, label, h('span', { class: 'seg-count' }, String(counts[key]))),
+        }, label, h('span', { class: 'seg-count' }, String(counts[key])))),
       ),
     );
   }

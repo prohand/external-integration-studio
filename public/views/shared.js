@@ -143,6 +143,33 @@ export function statusBadge(status, labels = STEP_LABELS) {
   return h('span', { class: `badge st st-${status}` }, labels[status] ?? status);
 }
 
+const named = (text, name) => new RegExp(`(^|[^\\p{L}\\p{N}-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}-])`, 'iu').test(text);
+
+/**
+ * What a forum message no longer matches: { extra, missing } among `items`
+ * ([{ id, displayName, repo }]). extra: not chosen, but a line of the text begins with it
+ * (or links its repository); missing: chosen, but nowhere in the text. `original`: the
+ * message of the server; a name it does not write that way itself is never « missing ».
+ */
+export function forumMismatch(text, items, chosen, original) {
+  const plain = (s) => String(s ?? '').replace(/\\(?=[^\p{L}\p{N}\s])/gu, ''); // markdown escapes
+  const linked = (s, item) => Boolean(item.repo) && named(s, `github.com/${item.repo}`);
+  const lines = plain(text).split('\n').map((l) => l.replace(/^[\s>*_•–+-]+/, ''));
+  // The longest name first: a line « Zed 2 : … » is not about « Zed ».
+  const byLength = [...items].sort((a, b) => b.displayName.length - a.displayName.length);
+  const told = new Set();
+  for (const line of lines) {
+    const first = byLength.find((i) => line.toLowerCase().startsWith(i.displayName.toLowerCase()) && named(line.slice(0, i.displayName.length + 1), i.displayName));
+    if (first) told.add(first.id);
+    for (const i of items) if (linked(line, i)) told.add(i.id);
+  }
+  const cited = (s, item) => named(plain(s), item.displayName) || linked(plain(s), item);
+  return {
+    extra: items.filter((i) => !chosen.has(i.id) && told.has(i.id)),
+    missing: items.filter((i) => chosen.has(i.id) && !told.has(i.id) && !cited(text, i) && (i.waiting || cited(original, i))),
+  };
+}
+
 export function debounce(fn, ms) {
   let timer;
   return (...args) => {

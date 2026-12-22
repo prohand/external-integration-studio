@@ -4,7 +4,7 @@
 // from what the server already keeps on each integration (no call to GitHub).
 // -----------------------------------------------------------------------------
 
-import { api, extLink, formatDate, h, isLoggedOut } from '../ui.js';
+import { api, extLink, formatDate, h, isLoggedOut, keyed } from '../ui.js';
 import { locale, t, tn, ts } from '../i18n.js';
 import { readPref, writePref } from './shared.js';
 import { claudeStopped, mine, renderMineList, retryClaude } from './mine-list.js';
@@ -132,7 +132,7 @@ export function requestsSummary(items) {
 /** Detail of the « À faire » line: one row per request. */
 export function renderRequests(list) {
   const host = document.getElementById('requests-detail');
-  if (!host) return;
+  if (!host || host.hidden) return; // closed: drawn when it is opened
   const items = requestsOf(list);
   if (!items.length) {
     host.replaceChildren();
@@ -157,7 +157,7 @@ export function renderRequests(list) {
               h('td', { class: 'muted small' }, when, req?.url && !integ.featuresQueued ? h('div', {}, extLink(req.url, t('voir le message'))) : null),
               h('td', { class: 'request-actions' },
                 claudeStopped(integ)
-                  ? h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => retryClaude(integ, e.currentTarget) }, t('Relancer Claude'))
+                  ? keyed(`retry:${integ.id}`, h('button', { class: 'button small button-primary', type: 'button', onclick: (e) => retryClaude(integ, e.currentTarget) }, t('Relancer Claude')))
                   : null));
           }))))),
   );

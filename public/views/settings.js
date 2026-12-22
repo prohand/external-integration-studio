@@ -14,12 +14,16 @@ import { locale, t, tn, tParts, ts } from '../i18n.js';
 // --- settings ------------------------------------------------------------------------------
 
 function secretField(label, name, isSet, hint, values) {
+  const kept = isSet ? t('Réglé : laissez vide pour le garder') : t('Non réglé');
   const input = h('input', {
     type: 'password',
     autocomplete: 'off',
-    placeholder: isSet ? t('Réglé : laissez vide pour le garder') : t('Non réglé'),
+    placeholder: kept,
     oninput: (e) => {
-      values[name] = e.target.value;
+      // Typed then erased: nothing sent (the server clears an empty secret; « Effacer » asks for that).
+      if (e.target.value) values[name] = e.target.value;
+      else delete values[name];
+      input.placeholder = kept;
     },
   });
   const clear = h(
@@ -164,12 +168,12 @@ function githubPanel(s) {
 /** « expire dans 3 jours », for a tile. */
 export function expiryLabel(view) {
   if (!view) return null;
-  if (new Date(view.expiresAt).getTime() <= Date.now()) return t('expiré');
+  if (view.days < 0 || new Date(view.expiresAt).getTime() <= Date.now()) return t('expiré');
   return view.days < 1 ? t('expire aujourd’hui') : tn(view.days, 'expire dans {n} jour', 'expire dans {n} jours');
 }
 
 /** « Sauvegardes »: the copies of state.json kept on the server, each with « Restaurer ». */
-function backupsPanel() {
+function backupsPanel(nav) {
   const host = h('div', {}, loading());
   const size = (bytes) => (bytes >= 1024 * 1024 ? t('{size} Mo', { size: (bytes / 1024 / 1024).toFixed(1) }) : t('{size} Ko', { size: Math.max(1, Math.round(bytes / 1024)) }));
   const draw = async () => {
@@ -200,7 +204,7 @@ function backupsPanel() {
         ), { tone: 'ok', sticky: true });
         state.status = await api('status').catch(() => state.status);
         state.dashboard = null;
-        showSettings();
+        if (nav === navId()) showSettings();
       } catch (err) {
         notify(err.message, { tone: 'error' });
         button.disabled = false;
@@ -280,7 +284,7 @@ export async function showSettings() {
       state.status = await api('status');
       state.dashboard = null;
       notify(t('Réglages enregistrés.'), { tone: 'ok' });
-      showSettings();
+      if (nav === navId()) showSettings(); // another page may have been opened meanwhile
     } catch (err) {
       message.replaceChildren(errorBox(err.message));
       saveButton.disabled = false;
@@ -393,7 +397,7 @@ export async function showSettings() {
                 ? h('div', { class: 'alert alert-error' }, t('Le jeton enregistré ({hint}) n’a pas le format d’un jeton Claude (sk-ant-oat01-…) : remplacez-le.', { hint: settings.claudeTokenHint }))
                 : null,
               admin && settings.claudeTokenSet ? claudeTester({ target: 'shared' }) : null,
-              admin ? claudeGenerator({ target: 'shared', onDone: () => showSettings() }) : null,
+              admin ? claudeGenerator({ target: 'shared', onDone: () => nav === navId() && showSettings() }) : null,
             ]
           : h('p', { class: 'alert alert-info small' },
               tParts('Pas de jeton Claude commun : les conditions d’Anthropic ne permettent pas de partager un abonnement entre plusieurs personnes. Chacun met le jeton de son propre abonnement dans {link}. Un dépôt qui a encore un ancien jeton commun : « Jeton Claude » dans Mes intégrations le remplace par le vôtre.', {
@@ -511,7 +515,7 @@ export async function showSettings() {
           'alertUrl',
           settings.alertUrlSet,
           settings.alertUrlHint
-            ? t('ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée (réglée : {hint}). Vide = pas d’alerte.', { hint: settings.alertUrlHint })
+            ? t('ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée (réglée : {hint}). « Effacer » pour ne plus recevoir d’alerte.', { hint: settings.alertUrlHint })
             : t('ntfy : l’adresse du sujet (ex. https://ntfy.sh/mon-sujet). Webhook : son adresse complète. Jamais réaffichée. Vide = pas d’alerte.'),
           values,
         ),
@@ -546,7 +550,7 @@ export async function showSettings() {
       message,
       saveBar,
     ),
-    admin ? backupsPanel() : null,
+    admin ? backupsPanel(nav) : null,
   );
   // Opened from the panel of the menu (« Tout voir »): straight to the quotas.
   if (takeQuotaScroll()) document.getElementById('reglages-quotas')?.scrollIntoView({ block: 'start' });

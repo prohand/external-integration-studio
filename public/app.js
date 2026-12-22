@@ -74,7 +74,8 @@ function route() {
     utilisateurs: 'users',
   }[page];
   document.querySelectorAll('[data-nav]').forEach((a) => {
-    a.toggleAttribute('aria-current', a.dataset.nav === nav);
+    if (a.dataset.nav === nav) a.setAttribute('aria-current', 'page'); // an empty value would mean « no »
+    else a.removeAttribute('aria-current');
   });
   // Phones: the tabs are at the bottom, the top bar says which page this is.
   const pageName = document.getElementById('page-name');
@@ -131,7 +132,7 @@ function warnTokens() {
   for (const [kind, view] of Object.entries({ GitHub: state.status.tokens?.github, Claude: state.status.tokens?.claude })) {
     if (!view?.soon || readPref(`tokenWarned${kind}`) === today) continue;
     writePref(`tokenWarned${kind}`, today);
-    const over = new Date(view.expiresAt).getTime() <= Date.now();
+    const over = view.days < 0 || new Date(view.expiresAt).getTime() <= Date.now();
     const when = new Date(view.expiresAt).toLocaleDateString(locale);
     notify(
       over
