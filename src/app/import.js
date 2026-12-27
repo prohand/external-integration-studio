@@ -84,7 +84,20 @@ export function installImport(app) {
   // « Demander à Claude » on an issue or a pull request of « Issues et PR »: an « @claude … »
   // comment on it (Claude answers there, and opens a pull request for a bug it can fix).
   const THREAD_ASKS_KEPT = 50;
+  const THREAD_ASK_GAP_MS = 60_000; // the run started by a comment is not listed at once
+  const askingThread = new Set(); // one request at a time per integration (two tabs, two people)
   router.post('/api/threads/ask', async ({ body }) => {
+    const id = String(body?.integrationId ?? '');
+    if (askingThread.has(id)) throw new ApiError(409, msg('Demande à Claude déjà en cours d’envoi.'));
+    askingThread.add(id);
+    try {
+      return await askOnThread(body);
+    } finally {
+      askingThread.delete(id);
+    }
+  });
+
+  async function askOnThread(body) {
     const number = Number(body?.number);
     if (!Number.isInteger(number) || number < 1) throw new ApiError(400, msg('Numéro d’issue ou de pull request manquant.'));
     const integ = realInteg(String(body?.integrationId ?? ''), { needIssue: false });
@@ -96,8 +109,9 @@ export function installImport(app) {
     if (status === 404) throw new ApiError(404, msg('#{number} introuvable dans {repo}.', { number, repo: `${integ.owner}/${integ.repoName}` }));
     if (data.state !== 'open') throw new ApiError(409, msg('#{number} est déjà fermée.', { number }));
     // A second message while Claude works would start a second run on the same subscription.
-    const [lastRun] = await claudeRunsOf(gh, integ).catch(() => []);
-    if (lastRun && lastRun.status !== 'completed') throw new ApiError(409, msg('Claude travaille déjà sur ce dépôt : attendez la fin.'));
+    const [lastRun] = await claudeRunsOf(gh, integ);
+    const justAsked = Object.values(integ.threadAsks ?? {}).some((at) => Date.now() - Date.parse(at) < THREAD_ASK_GAP_MS);
+    if (justAsked || (lastRun && lastRun.status !== 'completed')) throw new ApiError(409, msg('Claude travaille déjà sur ce dépôt : attendez la fin.'));
     const posted = await postClaudeMessage(integ, threadAskText(data.pull_request ? 'pr' : 'issue', githubLang()), { on: number });
     if (posted.simulated) return { simulated: true };
     const at = new Date().toISOString();
@@ -107,7 +121,7 @@ export function installImport(app) {
     });
     threadsCache.clear();
     return { url: posted.url ?? null, at };
-  });
+  }
 
   // Invitations to collaborate waiting for the token's user (« Invitations » tab).
   router.get('/api/import/invitations', async ({ auth: who }) => {
@@ -229,6 +243,7 @@ export function installImport(app) {
           importing.delete(full.toLowerCase());
         }
       }
+      if (results.some((r) => r.status === 'imported')) threadsCache.clear(); // their issues are shown at once
       return { results, stopped };
     });
   });

@@ -13,7 +13,7 @@ import { withSource } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { log } from '../log.js';
 import { claudeMdWithFeatures, featuresRequestText } from '../launch/texts.js';
-import { MAX_FIX_REQUESTS, MISS_MS, claudeRunsOf } from '../live/dev.js';
+import { MISS_MS, claudeRunsOf } from '../live/dev.js';
 import { FINISH_TEXT, MANIFEST as FEATURES_MANIFEST, featuresPending, finishFeatures, readFeatures } from '../live/features.js';
 import { CLAUDE_WORKFLOW, trackingIssue } from '../live/import.js';
 import { ApiError } from '../web.js';
@@ -96,8 +96,17 @@ export function installFeatures(app) {
   /** GitHub answers 404 for the repository of `integ`: deleted (or no longer reachable with the token). */
   const repoGone = async (integ) => {
     // Remembered 10 minutes: a deleted repository is not asked again at each visit.
-    const { status } = await ghFor(integ.launchedBy?.id).request('GET', `/repos/${integ.owner}/${integ.repoName}`, { allow: [404], missFor: MISS_MS });
-    return status === 404;
+    const { status, data } = await ghFor(integ.launchedBy?.id).request('GET', `/repos/${integ.owner}/${integ.repoName}`, { allow: [404], missFor: MISS_MS });
+    if (status === 404) return true;
+    // Default branch renamed on GitHub: nothing was found on the old one.
+    const branch = data?.default_branch;
+    if (branch && branch !== (integ.defaultBranch || 'main')) {
+      await patchInteg(integ.id, (target) => {
+        target.defaultBranch = branch;
+      });
+      log.info(msg('{repo} : branche principale renommée en {branch}', { repo: `${integ.owner}/${integ.repoName}`, branch }));
+    }
+    return false;
   };
 
   const queueView = (integ) => ({
@@ -115,7 +124,8 @@ export function installFeatures(app) {
   // Past the 15 minutes, a repository is read again only if it got a push since; once a day anyway.
   const FULL_READ_MS = 24 * 3600_000;
   const CLOCK_SLACK_MS = 5 * 60_000; // clocks of GitHub and of the server
-  const readErrors = new Map(); // id -> { error, gone } (nothing read)
+  const GONE_TEXT = msg('Dépôt introuvable sur GitHub (supprimé ?).');
+  const readErrors = new Map(); // id -> { error, gone } (nothing read, or repository deleted since)
   const readWarnings = new Map(); // id -> message (an older value is shown)
   let readJob = null; // { promise, done, total }
   try {
@@ -200,16 +210,21 @@ export function installFeatures(app) {
         // Read again: « Claude sur le dépôt » may have changed just above.
         const integ = currentInteg(id);
         if (integ) {
+          // Only for something not found (404, or no manifest): no extra call when GitHub fails (rate limit…).
+          const isGone = async (err) => {
+            const notFound = err.status === 404 || (!err.status && err.name !== 'GitHubError');
+            return notFound && !ghFor(integ.launchedBy?.id).lowQuota() ? repoGone(integ).catch(() => false) : false;
+          };
           try {
             const { stale: old, error } = await featuresOf(integ, { force, baseManifest: manifests.get(integ.id) });
-            readErrors.delete(id);
+            // Repository deleted since: said as such, its last values are no longer something to do.
+            if (old && (await isGone(error))) readErrors.set(id, { error: GONE_TEXT, gone: true });
+            else readErrors.delete(id);
             if (old) readWarnings.set(id, error.message);
             else readWarnings.delete(id);
           } catch (err) {
-            // Only for something not found (404, or no manifest): no extra call when GitHub fails (rate limit…).
-            const notFound = !err.status || err.status === 404;
-            const gone = notFound && !ghFor(integ.launchedBy?.id).lowQuota() ? await repoGone(integ).catch(() => false) : false;
-            readErrors.set(id, { error: gone ? msg('Dépôt introuvable sur GitHub (supprimé ?).') : err.message, gone });
+            const gone = await isGone(err);
+            readErrors.set(id, { error: gone ? GONE_TEXT : err.message, gone });
           }
         }
         if (readJob) readJob.done += 1;
@@ -241,11 +256,14 @@ export function installFeatures(app) {
       const request = integ.featuresRequest ? { ...integ.featuresRequest, pending: featuresPending(integ) } : null;
       const kept = featuresCache.peek(`features:${integ.id}`);
       const failed = readErrors.get(integ.id);
-      if (kept) out[integ.id] = { ...kept.value, request, ...queueView(integ), finish: finishView(integ), warning: readWarnings.get(integ.id) ?? null };
+      if (kept) out[integ.id] = { ...kept.value, request, ...queueView(integ), finish: finishView(integ), warning: readWarnings.get(integ.id) ?? null, ...(failed?.gone ? { ...failed, missing: [] } : {}) };
       else if (failed) out[integ.id] = { ...failed, request, ...queueView(integ), finish: finishView(integ) };
     }
     return out;
   }
+
+  // Every one chosen, none left out in silence (more than a hundred integrations is possible).
+  const chosenIds = (body) => (Array.isArray(body?.ids) ? [...new Set(body.ids.map(String))] : []);
 
   // ?progress=1 (the page): answers within a few seconds with { features, progress }, the
   // rest being read meanwhile. Without it: waits for the whole read (scripts, tests).
@@ -297,7 +315,7 @@ export function installFeatures(app) {
     const gh = ghFor(integ.launchedBy?.id);
     const repo = `/repos/${integ.owner}/${integ.repoName}`;
     // A second message while Claude works would start a second run on the same subscription.
-    const [lastRun] = await claudeRunsOf(gh, integ).catch(() => []);
+    const [lastRun] = await claudeRunsOf(gh, integ);
     if (lastRun && lastRun.status !== 'completed') throw new ApiError(409, msg('Claude travaille déjà sur ce dépôt : attendez la fin.'));
     const { value } = await featuresOf(integ, { force: true });
     if (!value.missing.length) throw new ApiError(409, msg('Rien ne manque : déclencheurs, actions de scène, widgets et traductions sont déjà là.'));
@@ -353,7 +371,7 @@ export function installFeatures(app) {
     });
 
   router.post('/api/features/queue', async ({ body }) => {
-    const ids = Array.isArray(body?.ids) ? body.ids.map(String).slice(0, 100) : [];
+    const ids = chosenIds(body);
     if (!ids.length) throw new ApiError(400, msg('Aucune intégration choisie.'));
     const list = ids.map((id) => realInteg(id));
     const off = list.find((i) => !i.claude);
@@ -414,8 +432,12 @@ export function installFeatures(app) {
     const age = Date.now() - new Date(last.featuresRequest.at).getTime();
     if (age < config.featuresQueueGapMs) return true; // the run may not be listed yet
     if (age > 6 * 3600_000) return false;
-    const [run] = await claudeRunsOf(ghFor(last.launchedBy?.id), last).catch(() => []);
-    return Boolean(run && run.status !== 'completed');
+    try {
+      const [run] = await claudeRunsOf(ghFor(last.launchedBy?.id), last);
+      return Boolean(run && run.status !== 'completed');
+    } catch {
+      return true; // not known (GitHub down, limit): looked at again in a minute
+    }
   }
 
   /** Nothing was sent to Claude and GitHub may answer later (limit, network, GitHub down): the request stays in the queue. */
@@ -496,7 +518,7 @@ export function installFeatures(app) {
     });
     featuresCache.clear(`features:${integ.id}`);
     // ci-failed: said to Claude, an alert only once the app has given up (as in the automatic end).
-    await alertOutcome(integ, result.outcome === 'ci-failed' && (result.memo.fixAsks ?? 0) < MAX_FIX_REQUESTS ? '' : result.outcome);
+    await alertOutcome(integ, result.outcome === 'ci-failed' && !result.memo.fixOver ? '' : result.outcome);
     return last;
   }
 
@@ -559,7 +581,7 @@ export function installFeatures(app) {
 
   // « Terminer » in batch: the updates are grouped (one forum message once they are all out).
   router.post('/api/features/finish', async ({ body }) => {
-    const ids = Array.isArray(body?.ids) ? body.ids.map(String).slice(0, 100) : [];
+    const ids = chosenIds(body);
     if (!ids.length) throw new ApiError(400, msg('Aucune intégration choisie.'));
     const list = ids.map((id) => realInteg(id, { needIssue: false }));
     if (config.dryRun) return { simulated: true };

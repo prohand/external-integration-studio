@@ -148,6 +148,9 @@ export function installClaudeRepos(app) {
         const read = (path) => gh.request('GET', `${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, { allow: [404] });
         // claude.yml added by hand meanwhile: kept as it is.
         const current = await read(CLAUDE_WORKFLOW);
+        // The secret first: refused (right missing…), claude.yml is not added, and « Brancher
+        // Claude » can be asked again (a claude.yml there means « déjà branché »).
+        await putSecret(gh, integ, token);
         let ymlNote;
         if (current.status === 404) {
           // Same action versions as the repository's CI (as at launch).
@@ -165,7 +168,6 @@ export function installClaudeRepos(app) {
         }
         // Claude opens its pull requests itself: refused by GitHub unless the Actions may.
         const prs = await app.allowActionsPrs(gh, `${integ.owner}/${integ.repoName}`);
-        await putSecret(gh, integ, token);
         // Where « Demander à Claude » writes (found again, or created without @claude: nothing starts).
         let issue = null;
         if (!integ.issueNumber) {
@@ -181,6 +183,7 @@ export function installClaudeRepos(app) {
         return { status: prs?.status === 'error' ? 'warning' : 'updated', message: connectNote(ymlNote, prs, issue) };
       }),
     );
+    if (done.results.length) app.threadsCache?.clear(); // « Demander à Claude » is now offered on their issues
     const connected = done.results.filter((r) => ['updated', 'warning'].includes(r.status));
     if (connected.length && !who.virtual) {
       await auth.audit(msg('Claude branché (claude.yml, secret {secret}) : {repos}', { secret: SECRET, repos: connected.map((r) => r.repo).join(', ') }), { actor: who.user.username });

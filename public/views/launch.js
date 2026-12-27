@@ -5,7 +5,7 @@
 import { api, ask, errorBox, field, formatDate, h, loading, navId, newNav, pageHead, setView } from '../ui.js';
 import { authDisabled, currentUser } from '../auth.js';
 import { applyDraft, DRAFT_DAYS, draftKey, dropDraft, readDraft, saveDraft } from './drafts.js';
-import { categoryLabel, debounce, defaultRepoName, renderChecks, state } from './shared.js';
+import { categoryLabel, debounce, defaultRepoName, openLaunched, renderChecks, state } from './shared.js';
 import { SPEC_TEMPLATES } from './spec-templates.js';
 import { closeStream } from './dev.js';
 import { t, tn, tParts, ts } from '../i18n.js';
@@ -318,6 +318,7 @@ export async function showLaunch(key) {
     }
     submit.disabled = true;
     submit.textContent = t('Lancement…');
+    const nav = navId();
     formError.replaceChildren();
     showErrors();
     try {
@@ -341,7 +342,7 @@ export async function showLaunch(key) {
       launched = true;
       dropDraft(storeKey);
       state.dashboard = null; // reservations may have changed
-      location.hash = `#/suivi/${launch.id}`;
+      openLaunched(nav, `#/suivi/${launch.id}`, form.displayName);
     } catch (err) {
       showErrors(err.details);
       formError.replaceChildren(errorBox(err.message));

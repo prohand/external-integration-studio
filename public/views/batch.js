@@ -138,14 +138,19 @@ export async function showBatch(id) {
       notice,
     );
   };
+  let turn = 0; // the last reading started: an older one plans nothing (one reading loop, not two)
   tick = async () => {
+    clearTimeout(batchTimer);
     batchTimer = null;
     if (nav !== navId()) return; // another page opened
+    turn += 1;
+    const mine = turn;
     let batch;
     reading = true;
     try {
       batch = await api(`batches/${encodeURIComponent(id)}`);
     } catch (err) {
+      if (mine !== turn) return;
       reading = false;
       if (nav !== navId()) return;
       // Server or network out of reach: tried again. A refusal (lot not found…): said, no more reading.
@@ -159,6 +164,7 @@ export async function showBatch(id) {
       batchTimer = setTimeout(tick, 5000);
       return;
     }
+    if (mine !== turn) return;
     reading = false;
     if (nav !== navId()) return;
     notice.hidden = true;

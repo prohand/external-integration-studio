@@ -1,5 +1,8 @@
 // Dashboard, statistics, GitHub quotas, shared labels (views/dashboard.js, stats.js, quota.js, shared.js).
 export default {
+  // --- a launch or a batch started while another page was opened
+  'Lancement démarré.': 'Launch started.',
+  'Voir le suivi': 'See its progress',
   // --- views/shared.js: store categories (labels given in French by the server)
   'Chauffage et climatisation': 'Heating and cooling',
   'Éclairage, prises et volets': 'Lighting, plugs and covers',

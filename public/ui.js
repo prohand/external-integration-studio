@@ -212,18 +212,18 @@ export function keepFocus(redraw) {
   const scroll = active?.scrollTop;
   redraw();
   if (!active || active === document.body || document.activeElement === active) return;
-  if (!active.isConnected) {
-    // Nothing else took the focus meanwhile.
-    if (place && document.activeElement === document.body) document.querySelectorAll(place.selector)[place.rank]?.focus({ preventScroll: true });
-    return;
-  }
-  active.focus({ preventScroll: true });
+  // Rebuilt: the new one, unless something else took the focus meanwhile.
+  const target = active.isConnected
+    ? active
+    : place && document.activeElement === document.body ? document.querySelectorAll(place.selector)[place.rank] : null;
+  if (!target) return;
+  target.focus({ preventScroll: true });
   try {
-    if (range) active.setSelectionRange(...range);
+    if (range) target.setSelectionRange(...range);
   } catch {
     /* no caret in this field */
   }
-  if (scroll) active.scrollTop = scroll;
+  if (scroll) target.scrollTop = scroll;
 }
 
 function drawView(children) {

@@ -26,7 +26,11 @@ export function requestStage(integ, queuePos) {
       key: 'queued',
       label: t('En file d’attente'),
       tone: 'wait',
-      detail: queuePos ? t('{pos}ᵉ sur {total} : part quand Claude a fini la précédente', { pos: queuePos.pos, total: queuePos.total }) : t('part quand Claude a fini la précédente'),
+      detail: queuePos
+        ? queuePos.pos === 1
+          ? t('1ʳᵉ sur {total} : part quand Claude a fini la précédente', { total: queuePos.total })
+          : t('{pos}ᵉ sur {total} : part quand Claude a fini la précédente', { pos: queuePos.pos, total: queuePos.total })
+        : t('part quand Claude a fini la précédente'),
     };
   }
   if (integ.featuresQueueError) return { key: 'error', label: t('Non envoyée'), tone: 'error', detail: ts(integ.featuresQueueError.message) };

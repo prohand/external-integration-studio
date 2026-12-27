@@ -96,8 +96,8 @@ export default {
     'Adds claude.yml to the repository, allows Actions to open pull requests, saves your Claude token as a secret and creates the tracking issue: “Ask Claude” works afterwards',
   'Enregistre votre jeton Claude comme secret CLAUDE_CODE_OAUTH_TOKEN du dépôt (remplace l’actuel : jeton expiré, autre abonnement)':
     'Saves your Claude token as the repository’s CLAUDE_CODE_OAUTH_TOKEN secret (replaces the current one: expired token, other subscription)',
-  'Ouvre la pull request de Claude, lance sa CI, la fusionne quand elle est verte, puis publie la nouvelle version (suivi automatique toutes les 2 minutes)':
-    'Opens Claude’s pull request, runs its CI, merges it when green, then publishes the new version (automatic follow-up every 2 minutes)',
+  'Ouvre la pull request de Claude, lance sa CI, la fusionne quand elle est verte, puis publie la nouvelle version (suivi automatique toutes les 10 minutes)':
+    'Opens Claude’s pull request, runs its CI, merges it when green, then publishes the new version (automatic follow-up every 10 minutes)',
   Terminer: 'Finish',
   'Retire l’intégration de cette liste. Le dépôt reste sur GitHub, rien n’y est changé.':
     'Removes the integration from this list. The repository stays on GitHub, nothing is changed there.',
@@ -204,6 +204,7 @@ export default {
 
   // --- views/requests.js ---
   'En file d’attente': 'Queued',
+  '1ʳᵉ sur {total} : part quand Claude a fini la précédente': '#1 of {total}: goes when Claude has finished the previous one',
   '{pos}ᵉ sur {total} : part quand Claude a fini la précédente': '#{pos} of {total}: goes when Claude has finished the previous one',
   'part quand Claude a fini la précédente': 'goes when Claude has finished the previous one',
   'Non envoyée': 'Not sent',

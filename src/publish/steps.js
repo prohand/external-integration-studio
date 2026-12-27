@@ -344,13 +344,18 @@ async function stepRelease(ctx) {
   }
 
   const manifest = JSON.parse((await gh.readFile(integ.owner, integ.repoName, 'gladys-assistant-integration.json', branch)) ?? '{}');
-  const [head] = await gh.get(`${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=1`).catch(() => []);
+  // The commit of the release itself (its tag): the branch may have moved while the image was
+  // built (pull request merged meanwhile), that work is not published yet.
+  const tagged = manifest.version
+    ? await gh.get(`${repo}/commits/${encodeURIComponent(`v${manifest.version}`)}`).catch(() => null)
+    : null;
+  const [head] = tagged?.sha ? [tagged] : await gh.get(`${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=1`).catch(() => []);
   const changelog = await gh.readFile(integ.owner, integ.repoName, 'CHANGELOG.md', branch).catch(() => null);
   // The first publication, kept across the later versions (« Statistiques »).
   integ.publishedAt ??= integ.release?.at ?? new Date().toISOString();
   integ.release = {
     version: manifest.version,
-    // Head after the release commit: a later « nouvelle version » without new commit is refused.
+    // Commit of the release: a later « nouvelle version » without new commit is refused.
     sha: head?.sha ?? null,
     // What is new, for the « mise à jour » message of the forum.
     notes: changelogNotes(changelog, manifest.version),

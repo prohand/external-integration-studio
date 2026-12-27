@@ -174,8 +174,11 @@ export class ClaudeTokenTester {
         output = (output + d).slice(-20_000);
       });
       child.on('error', (err) => reject(new Error(err.code === 'ENOENT' ? msg('Commande « {command} » introuvable.', { command: file }) : err.message)));
-      child.on('exit', (code) => {
+      child.on('exit', () => {
         job.child = null;
+      });
+      // « close », not « exit »: everything it wrote has been read.
+      child.on('close', (code) => {
         resolve({ code, stdout, output });
       });
     });

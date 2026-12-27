@@ -221,11 +221,10 @@ export async function showMine() {
     head(),
     todo,
     batchHost,
-    mine.list.length
-      ? h('div', { class: 'mine-filters' },
-          h('div', { class: 'seg', id: 'mine-tabs', role: 'group', 'aria-label': t('Filtrer par état') }),
-          h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect, sortSelect))
-      : null,
+    // Hidden while the list is empty, there as soon as « Actualiser » finds something.
+    h('div', { class: 'mine-filters', id: 'mine-filters', hidden: !mine.list.length },
+      h('div', { class: 'seg', id: 'mine-tabs', role: 'group', 'aria-label': t('Filtrer par état') }),
+      h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect, sortSelect)),
     h('div', { id: 'mine-list' }),
   );
   renderMineList();
@@ -351,7 +350,11 @@ function batchSection(kind, batch, info) {
       : '';
     if (mismatch.textContent !== warning) mismatch.replaceChildren(...(warning ? [h('p', { class: 'alert alert-warn' }, warning)] : []));
   };
-  text.addEventListener('input', refresh);
+  text.addEventListener('input', () => {
+    if (text.value === batch.message) delete text.dataset.edited;
+    else text.dataset.edited = '1';
+    refresh();
+  });
   refresh();
   const result = h('div');
   const post = h(
@@ -450,7 +453,8 @@ async function renderForumBatch() {
     host.replaceChildren(errorBox(err.message));
     return;
   }
-  host.replaceChildren(
+  // « Actualiser »: a message being written is not replaced (posted, the page is drawn again).
+  if (!host.querySelector('[data-edited]')) host.replaceChildren(
     ...['reserve', 'release'].filter((kind) => info[kind].pending.length).map((kind) => batchSection(kind, info[kind], info)),
   );
   mine.todo.reserve = info.reserve.pending.length;

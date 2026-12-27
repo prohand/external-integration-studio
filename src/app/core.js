@@ -43,7 +43,7 @@ export function installCore(app) {
   const ghClients = new Map();
   const clientTokens = new Map(); // client key -> the token its remembered answers were read with
   // Answers of the conditional GETs, kept on disk across restarts.
-  const githubCache = new GithubCache(config.dataDir);
+  const githubCache = new GithubCache(config.dataDir, { keep: (key) => !key || Boolean(auth.findUser(key)) });
   /**
    * GitHub client with the token of a person (null = the shared token). One per
    * person: its conditional GETs (304, free in the quota) serve every loop and page.
@@ -180,6 +180,8 @@ export function installCore(app) {
     if (known) return null;
     try {
       const { value } = await shortCache.get(`github:user:${key}`, () => ghFor(userId).get('/user'));
+      // Token changed while GitHub was answering: that account is the one of the old token.
+      if (githubTokenFor(userId) !== token) return resolveOwner(userId, { strict, known });
       knownLogins.set(key, value.login);
       await db.update((state) => {
         state.githubLogins = { ...state.githubLogins, [key]: { login: value.login, token: fp } };

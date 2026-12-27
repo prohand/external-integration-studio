@@ -3,6 +3,7 @@
 // passkey checks, the audit log (« Journal » on the Users page), settings checks.
 export default {
   // --- src/auth/service.js: errors ---
+  'Votre propre mot de passe se change dans « Mon compte ».': 'Your own password is changed in “My account”.',
   'Utilisateur introuvable.': 'User not found.',
   'Le compte administrateur existe déjà.': 'The administrator account already exists.',
   'Trop de tentatives, réessayez plus tard.': 'Too many attempts, try again later.',

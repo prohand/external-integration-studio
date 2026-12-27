@@ -518,6 +518,12 @@ document.addEventListener('visibilitychange', () => {
   else if (devWanted && follow.tab === 'dev' && follow.integ?.id === devWanted) openDevStream(devWanted);
 });
 
+/** Journal of the steps running (launch, publication), as the server has it; the next lines come one by one. */
+function liveLines() {
+  const steps = [...(follow.integ.stepList ?? []), ...(follow.integ.publish?.stepList ?? [])];
+  follow.live = Object.fromEntries(steps.filter((s) => s.status === 'running').map((s) => [s.id, [...(s.log ?? [])]]));
+}
+
 /** « Actualiser » of the follow page: read again, the live streams opened again. */
 export function refreshFollow() {
   if (!follow.integ) return location.reload();
@@ -528,6 +534,7 @@ export function refreshFollow() {
 export async function showFollow(id, tab) {
   const nav = navId();
   closeStream();
+  follow.endMode = null; // made again: the choice of Réglages may have changed
   if (follow.integ?.id !== id) {
     follow.open = new Set();
     follow.live = {};
@@ -549,13 +556,14 @@ export async function showFollow(id, tab) {
   // Another page opened meanwhile: nothing drawn, no stream opened.
   if (nav !== navId()) return;
   follow.integ = integ;
+  liveLines();
   renderFollow();
 
   if (stream) return;
   stream = watchStream(new EventSource(`api/launches/${encodeURIComponent(id)}/events`));
   stream.addEventListener('launch', (e) => {
     follow.integ = JSON.parse(e.data);
-    for (const step of follow.integ.stepList) if (step.status !== 'running') delete follow.live[step.id];
+    liveLines();
     renderFollow();
   });
   stream.addEventListener('log', (e) => {
@@ -563,6 +571,8 @@ export async function showFollow(id, tab) {
     (follow.live[entry.step] ??= []).push(entry);
     const pre = document.querySelector(`pre[data-log="${CSS.escape(entry.step)}"]`);
     if (pre) {
+      const count = pre.closest('details')?.querySelector('summary');
+      if (count) count.textContent = t('Journal ({n})', { n: follow.live[entry.step].length });
       pre.append(
         h('span', { class: `log-${entry.level}` }, `${new Date(entry.t).toLocaleTimeString(locale)}  ${ts(entry.message)}\n`),
       );

@@ -295,6 +295,27 @@ export class GitHub {
     // 404 answers remembered a while, for the reads that ask it (`missFor`):
     // GitHub gives no ETag on a 404, each one is counted in the quota.
     this.missing = new Map(); // url -> until (ms)
+    this.writes = new Map(); // "/repos/owner/name" (lower case) -> number of writes, see #written
+  }
+
+  /** "/repos/owner/name" of a URL of the API, or ''. */
+  #repoOf(url) {
+    return url.startsWith(this.apiUrl) ? (/^\/repos\/[^/?#]+\/[^/?#]+/.exec(url.slice(this.apiUrl.length))?.[0] ?? '') : '';
+  }
+
+  /**
+   * A write to `repo` starts or ends: what was read before it is not true any more. The 404
+   * remembered are forgotten, a GET on its way is not shared with the next readers, and its
+   * 404 is not remembered (it sees the number of writes change).
+   */
+  #written(repo) {
+    if (!repo) return;
+    this.forgetMissing(repo);
+    const key = repo.toLowerCase();
+    this.writes.set(key, (this.writes.get(key) ?? 0) + 1);
+    for (const flight of [...this.flights.keys()]) {
+      if (this.#repoOf(flight.split('\n')[2]).toLowerCase() === key) this.flights.delete(flight);
+    }
   }
 
   /** Forgets the remembered 404 of a repository ("/repos/owner/name"), or all of them. */
@@ -352,7 +373,10 @@ export class GitHub {
     const known = quotas.get(key);
     if (known?.resetAt && next.resetAt) {
       if (next.resetAt < known.resetAt - QUOTA_RESET_SLACK_MS) return;
-      if (next.resetAt <= known.resetAt + QUOTA_RESET_SLACK_MS) next.remaining = Math.min(next.remaining, known.remaining);
+      if (next.resetAt <= known.resetAt + QUOTA_RESET_SLACK_MS) {
+        next.remaining = Math.min(next.remaining, known.remaining);
+        next.resetAt = known.resetAt; // one time for the whole window (the alert is said once per reset)
+      }
     }
     quotas.set(key, next);
   }
@@ -399,10 +423,9 @@ export class GitHub {
     const url = /^https?:\/\//.test(path) ? path : `${this.apiUrl}${path}`;
     const send = () => this.send(method, path, url, { body, accept });
     let pending;
-    if (write) {
-      const repo = /^\/repos\/[^/?#]+\/[^/?#]+/.exec(url.startsWith(this.apiUrl) ? url.slice(this.apiUrl.length) : '');
-      if (repo) this.forgetMissing(repo[0]);
-    }
+    const repo = this.#repoOf(url);
+    if (write) this.#written(repo);
+    const writesBefore = this.writes.get(repo.toLowerCase());
     const missed = method === 'GET' && missFor > 0 ? this.missing.get(url) : undefined;
     if (missed && missed > Date.now()) {
       const data = { message: 'Not Found' };
@@ -416,17 +439,20 @@ export class GitHub {
       if (!pending) {
         pending = send();
         this.flights.set(key, pending);
-        const done = () => this.flights.delete(key);
+        const sent = pending;
+        const done = () => {
+          if (this.flights.get(key) === sent) this.flights.delete(key);
+        };
         pending.then(done, done);
       }
     } else {
-      pending = send();
+      pending = send().finally(() => write && this.#written(repo));
     }
     const { status, ok, headers, text, cached } = await pending;
     if (method === 'GET' && missFor > 0) {
       if (status === 404) {
         this.missing.delete(url);
-        this.missing.set(url, Date.now() + missFor);
+        if (this.writes.get(repo.toLowerCase()) === writesBefore) this.missing.set(url, Date.now() + missFor);
         if (this.missing.size > 2000) this.missing.delete(this.missing.keys().next().value);
       } else this.missing.delete(url);
     }
@@ -458,6 +484,7 @@ export class GitHub {
     if (kept) headers['if-none-match'] = kept.etag;
 
     let response;
+    let received = '';
     try {
       response = await fetch(url, {
         method,
@@ -465,6 +492,8 @@ export class GitHub {
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(this.timeoutMs),
       });
+      // In the same try: the connection can be cut in the middle of the answer.
+      if (response.status !== 304) received = await response.text();
     } catch (err) {
       const reason = err.name === 'TimeoutError' ? msg('délai dépassé') : err.cause?.code || err.message;
       throw new GitHubError(msg('GitHub injoignable ({reason})', { reason }), { method, path, notSent: NOT_SENT.has(err.cause?.code) });
@@ -475,7 +504,7 @@ export class GitHub {
     if ((response.headers.get('x-ratelimit-resource') ?? 'core') === 'core') noteCall(token, response.status === 304, this.source);
     const cached = Boolean(response.status === 304 && kept);
     // A 304 gives the text kept.
-    const text = cached ? this.etags.text(kept) : await response.text();
+    const text = cached ? this.etags.text(kept) : received;
     const etag = response.headers.get('etag');
     if (!cached && this.etags && method === 'GET' && response.status === 200 && etag) this.etags.set(url, etag, text);
     return { status: response.status, ok: response.ok, headers: response.headers, text, cached };

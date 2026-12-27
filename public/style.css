@@ -1095,6 +1095,7 @@ fieldset > .button {
 
 .tabs {
   display: flex;
+  max-width: var(--content);
   gap: 1.5rem;
   border-bottom: 1px solid var(--border);
   margin: 1.25rem 0;
@@ -4037,7 +4038,8 @@ fieldset > p {
 
 .mine-filters-right {
   display: flex;
-  flex-wrap: nowrap;
+  /* Tablets: the lists go to the next line, they pushed the whole page sideways. */
+  flex-wrap: wrap;
   gap: 0.5rem;
   flex: 0 1 auto;
   justify-content: flex-end;

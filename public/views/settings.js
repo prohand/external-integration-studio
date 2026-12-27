@@ -2,7 +2,7 @@
 // Settings page.
 // -----------------------------------------------------------------------------
 
-import { api, ask, downloadFile, errorBox, field, formatDate, guardLeave, h, loading, navId, notify, notifyError, pageHead, setView, statTiles } from '../ui.js';
+import { api, ask, downloadFile, errorBox, field, formatDate, guardLeave, h, hasUnsaved, loading, navId, notify, notifyError, pageHead, setView, statTiles } from '../ui.js';
 import { authDisabled, claudeGenerator, claudeTester, isAdmin, withPassword } from '../auth.js';
 import { forumAccount } from '../forum-account.js';
 import { pushSection } from '../push.js';
@@ -371,7 +371,7 @@ export async function showSettings() {
         ? {
             label: t('Sauvegarde'),
             value: !s.backup.keep ? t('Désactivée') : s.backup.error ? t('En échec') : s.backup.lastAt ? shortDateTime(s.backup.lastAt) : t('Pas encore faite'),
-            hint: !s.backup.keep ? 'BACKUP_KEEP=0' : s.backup.error ? ts(s.backup.error) : t('{n} gardées', { n: s.backup.keep }),
+            hint: !s.backup.keep ? 'BACKUP_KEEP=0' : s.backup.error ? ts(s.backup.error) : tn(s.backup.keep, '{n} gardée', '{n} gardées'),
             tone: s.backup.error ? 'warn' : s.backup.keep && s.backup.lastAt ? 'ok' : undefined,
           }
         : null,
@@ -422,7 +422,7 @@ export async function showSettings() {
                 ? h('div', { class: 'alert alert-error' }, t('Le jeton enregistré ({hint}) n’a pas le format d’un jeton Claude (sk-ant-oat01-…) : remplacez-le.', { hint: settings.claudeTokenHint }))
                 : null,
               admin && settings.claudeTokenSet ? claudeTester({ target: 'shared' }) : null,
-              admin ? claudeGenerator({ target: 'shared', onDone: () => nav === navId() && showSettings() }) : null,
+              admin ? claudeGenerator({ target: 'shared', onDone: () => nav === navId() && !hasUnsaved() && showSettings() }) : null,
             ]
           : h('p', { class: 'alert alert-info small' },
               tParts('Pas de jeton Claude commun : les conditions d’Anthropic ne permettent pas de partager un abonnement entre plusieurs personnes. Chacun met le jeton de son propre abonnement dans {link}. Un dépôt qui a encore un ancien jeton commun : « Jeton Claude » dans Mes intégrations le remplace par le vôtre.', {
@@ -481,7 +481,7 @@ export async function showSettings() {
             value: settings.claudeMaxTurns ?? '',
             placeholder: '100',
             oninput: (e) => {
-              values.claudeMaxTurns = e.target.value;
+              setValue('claudeMaxTurns', e.target.value);
             },
           }),
           { hint: t('Pour ménager les limites de l’abonnement.') },

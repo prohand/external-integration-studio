@@ -85,6 +85,7 @@ export default {
 
   // --- src/app/features.js, src/app/branches.js: My integrations
   '{repo} : issue de suivi non créée ({error})': '{repo}: tracking issue not created ({error})',
+  '{repo} : branche principale renommée en {branch}': '{repo}: default branch renamed to {branch}',
   '{repo} : claude.yml trouvé, Claude activé': '{repo}: claude.yml found, Claude on',
   '{repo} : plus de claude.yml, Claude désactivé': '{repo}: no more claude.yml, Claude off',
   'Cache de Mes intégrations non enregistré : {error}': 'My integrations cache not saved: {error}',

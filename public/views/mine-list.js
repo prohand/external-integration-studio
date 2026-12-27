@@ -453,7 +453,7 @@ function mineRow(integ) {
         {
           class: 'button small button-primary',
           type: 'button',
-          title: t('Ouvre la pull request de Claude, lance sa CI, la fusionne quand elle est verte, puis publie la nouvelle version (suivi automatique toutes les 2 minutes)'),
+          title: t('Ouvre la pull request de Claude, lance sa CI, la fusionne quand elle est verte, puis publie la nouvelle version (suivi automatique toutes les 10 minutes)'),
           onclick: async (e) => {
             const button = e.currentTarget;
             hold(button);
@@ -621,6 +621,8 @@ function drawMineList() {
     { key: 'error', label: t('En erreur'), n: count('error') },
     { key: 'simulation', label: t('Simulations'), n: count('simulation'), optional: true },
   ].filter((tab) => !tab.optional || tab.n || mine.phase === tab.key);
+  const filters = document.getElementById('mine-filters');
+  if (filters) filters.hidden = !mine.list.length;
   const tabsHost = document.getElementById('mine-tabs');
   if (tabsHost) {
     tabsHost.replaceChildren(

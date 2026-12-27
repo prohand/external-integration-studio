@@ -60,6 +60,14 @@ export function takeQuotaScroll() {
   return wanted;
 }
 
+/** « Tout voir »: on Réglages already, no page change to wait for. */
+function openQuotaSettings() {
+  const block = document.getElementById('reglages-quotas');
+  if (block) block.scrollIntoView({ block: 'start' });
+  else scrollWanted = true;
+  closePop();
+}
+
 /** « à 14:30 », or « mardi à 09:00 » when it is not today. */
 export function resetWhen(iso) {
   const d = new Date(iso);
@@ -155,7 +163,7 @@ function fillPop() {
             h('span', {}, capital(ts(c.source))),
             h('span', { class: 'muted' }, `${num(c.count)}${c.free ? ` ${t('(+{n} gratuits)', { n: num(c.free) })}` : ''}`))))
         : h('p', { class: 'muted small' }, t('Aucun appel pour l’instant.'))),
-    h('a', { href: '#/reglages', class: 'small', onclick: () => { scrollWanted = true; closePop(); } }, t('Tout voir dans Réglages →')),
+    h('a', { href: '#/reglages', class: 'small', onclick: openQuotaSettings }, t('Tout voir dans Réglages →')),
     q.claude?.length
       ? h('div', { class: 'quota-pop-claude' },
           h('strong', {}, t('Abonnements Claude')),

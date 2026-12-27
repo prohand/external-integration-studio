@@ -206,7 +206,7 @@ export async function showThreads() {
   const d = threads.data;
   const scoped = d.items.filter((th) => threadInScope(th));
   const people = scoped.filter((th) => !th.bot);
-  const search = h('input', {
+  const search = keyed('threads:search', h('input', {
     type: 'search',
     placeholder: t('Rechercher (titre, dépôt, auteur, étiquette…)'),
     'aria-label': t('Rechercher'),
@@ -215,10 +215,10 @@ export async function showThreads() {
       threads.search = e.target.value;
       renderThreadsList();
     },
-  });
-  const select = (value, options, onchange, label) =>
-    h('select', { 'aria-label': label, onchange: (e) => { onchange(e.target.value); renderThreadsList(); } },
-      options.map(([v, text]) => h('option', { value: v, selected: v === value }, text)));
+  }));
+  const select = (key, value, options, onchange, label) =>
+    keyed(key, h('select', { 'aria-label': label, onchange: (e) => { onchange(e.target.value); renderThreadsList(); } },
+      options.map(([v, text]) => h('option', { value: v, selected: v === value }, text))));
   setView(
     head(),
     d.warning ? h('div', { class: 'alert alert-warn' }, ts(d.warning)) : null,
@@ -231,7 +231,7 @@ export async function showThreads() {
     h('div', { class: 'toolbar threads-toolbar' },
       h('div', { id: 'threads-tabs', class: 'seg', role: 'group', 'aria-label': t('Type') }),
       search,
-      h('select', {
+      keyed('threads:scope', h('select', {
         'aria-label': t('Dépôts'),
         onchange: (e) => {
           threads.scope = e.target.value;
@@ -239,8 +239,8 @@ export async function showThreads() {
           showThreads(); // the tiles follow the chosen repositories too
         },
       }, [['own', t('Les miens')], ['shared', t('En collaboration')], ['all', t('Tous les dépôts')]].map(([v, text]) =>
-        h('option', { value: v, selected: v === threads.scope }, text))),
-      select(threads.bots ? 'show' : 'hide', [['hide', t('Robots masqués')], ['show', t('Robots affichés')]], (v) => { threads.bots = v === 'show'; }, t('Robots')),
+        h('option', { value: v, selected: v === threads.scope }, text)))),
+      select('threads:bots', threads.bots ? 'show' : 'hide', [['hide', t('Robots masqués')], ['show', t('Robots affichés')]], (v) => { threads.bots = v === 'show'; }, t('Robots')),
     ),
     h('div', { id: 'threads-list', class: 'threads-box' }),
     h('p', { class: 'muted small' },

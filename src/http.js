@@ -17,6 +17,11 @@ export class HttpError extends Error {
   }
 }
 
+const unreachable = (url, err) => {
+  const reason = err.name === 'TimeoutError' ? msg('délai dépassé') : err.cause?.code || err.message;
+  return new HttpError(msg('Impossible de joindre {host} ({reason})', { host: new URL(url).host, reason }), { url });
+};
+
 export async function httpRequest(url, { timeoutMs = 20_000, headers = {}, ...options } = {}) {
   let response;
   try {
@@ -26,15 +31,17 @@ export async function httpRequest(url, { timeoutMs = 20_000, headers = {}, ...op
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    const reason = err.name === 'TimeoutError' ? msg('délai dépassé') : err.cause?.code || err.message;
-    throw new HttpError(msg('Impossible de joindre {host} ({reason})', { host: new URL(url).host, reason }), { url });
+    throw unreachable(url, err);
   }
   return response;
 }
 
 export async function fetchText(url, options) {
   const response = await httpRequest(url, options);
-  const body = await response.text();
+  // The connection can be cut in the middle of the answer.
+  const body = await response.text().catch((err) => {
+    throw unreachable(url, err);
+  });
   if (!response.ok) {
     throw new HttpError(msg('{host} a répondu {status}', { host: new URL(url).host, status: response.status }), {
       status: response.status,

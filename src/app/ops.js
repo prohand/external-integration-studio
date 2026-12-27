@@ -278,8 +278,8 @@ export function installOps(app) {
     const integrations = db.state.integrations ?? [];
     const real = integrations.filter((i) => !i.simulate);
     const quota = (field) =>
-      [...ghClients.values()]
-        .filter((c) => c.token)
+      // One client per person, several with the shared token: each token once.
+      [...new Map([...ghClients.values()].filter((c) => c.token).map((c) => [c.token, c])).values()]
         .flatMap((c) => QUOTA_RESOURCES.map((resource) => ({ labels: { resource, token: tokenFingerprint(c.token) }, value: c.quota(resource)?.[field] })));
     const loops = (pick) => [...health.loops].map(([loop, l]) => ({ labels: { loop }, value: pick(l) }));
     const memory = process.memoryUsage();
@@ -325,7 +325,7 @@ export function installOps(app) {
   /** « Chrome sur Android », « Safari sur iPhone »… from the User-Agent, to tell the devices apart. */
   function deviceName(agent) {
     const ua = String(agent ?? '');
-    const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : msg('Navigateur');
+    const browser = /Edg(A|iOS)?\//.test(ua) ? 'Edge' : /(Firefox|FxiOS)\//.test(ua) ? 'Firefox' : /(Chrome|CriOS)\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : msg('Navigateur');
     // One whole text per system (« {browser} sur {system} » would match any text with « sur »).
     if (/Android/.test(ua)) return msg('{browser} sur Android', { browser });
     if (/iPhone|iPad/.test(ua)) return msg('{browser} sur iPhone ou iPad', { browser });

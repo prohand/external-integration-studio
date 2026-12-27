@@ -3,8 +3,8 @@
 // -----------------------------------------------------------------------------
 
 import { locale, t, tn, ts } from '../i18n.js';
-import { api, ask, errorBox, extLink, formatDate, h, navId, notify, notifyError, pageHead, setView } from '../ui.js';
-import { BATCH_MAX, categoryLabel, defaultRepoName, normalize, state, statusLabel, writePref } from './shared.js';
+import { api, ask, errorBox, extLink, formatDate, h, keyed, navId, notify, notifyError, pageHead, setView } from '../ui.js';
+import { BATCH_MAX, categoryLabel, defaultRepoName, normalize, openLaunched, state, statusLabel, writePref } from './shared.js';
 
 // --- dashboard -----------------------------------------------------------------
 
@@ -149,7 +149,7 @@ async function hideIdeas(keys, hide, button, name) {
   if (button) button.disabled = true;
   try {
     const { hidden } = await api('ideas/hidden', { method: 'PUT', body: { keys, hidden: hide } });
-    state.dashboard.hidden = hidden;
+    if (state.dashboard) state.dashboard.hidden = hidden; // null: read again on the next visit
     if (hide) {
       for (const k of keys) state.selection.delete(k);
       renderBatchBar();
@@ -233,10 +233,11 @@ async function quickLaunch(item, button) {
       : t('Lancer « {name} » ?\n\nLe dépôt public {repo} va être créé sur GitHub, avec son issue de suivi.\n\nTout est rempli depuis le tracker ; Claude rédige ensuite les descriptions.', { name: item.name, repo });
   if (!(await ask(message, { ok: simulated ? t('Simuler') : t('Lancer') }))) return;
   button.disabled = true;
+  const nav = navId();
   try {
     const launch = await api('launches/quick', { method: 'POST', body: { ideaKey: item.key } });
     state.dashboard = null;
-    location.hash = `#/suivi/${launch.id}`;
+    openLaunched(nav, `#/suivi/${launch.id}`, item.name);
   } catch (err) {
     notifyError(err.message);
     button.disabled = false;
@@ -310,7 +311,7 @@ function renderDashboard() {
   const data = state.dashboard;
   const categories = state.status?.categories ?? [];
 
-  const search = h('input', {
+  const search = keyed('dash:search', h('input', {
     type: 'search',
     placeholder: t('Rechercher (nom, description, dépôt…)'),
     value: state.search,
@@ -320,9 +321,9 @@ function renderDashboard() {
       resetLimits();
       renderColumns();
     },
-  });
+  }));
 
-  const select = h(
+  const select = keyed('dash:category', h(
     'select',
     {
       'aria-label': t('Catégorie'),
@@ -334,7 +335,7 @@ function renderDashboard() {
     },
     h('option', { value: '' }, t('Toutes les catégories')),
     categories.map((c) => h('option', { value: c.key, selected: state.category === c.key }, categoryLabel(c.key))),
-  );
+  ));
 
   const refresh = h(
     'button',
@@ -521,6 +522,7 @@ function renderBatchBar() {
         return;
       }
       launchButton.disabled = true;
+      const nav = navId();
       try {
         const batch = await api('batches', {
           method: 'POST',
@@ -529,7 +531,7 @@ function renderBatchBar() {
         state.batchStartAt = '';
         state.selection.clear();
         state.dashboard = null;
-        location.hash = `#/lot/${batch.id}`;
+        openLaunched(nav, `#/lot/${batch.id}`, t('Lot de lancements'));
       } catch (err) {
         notifyError(err.message);
         launchButton.disabled = false;

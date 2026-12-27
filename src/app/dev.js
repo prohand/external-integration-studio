@@ -82,7 +82,10 @@ export function installDev(app) {
   });
 
   /** Pull request of Claude's branch, opened with the launcher's token (its CI then runs). */
-  async function openClaudePr(integ, snap, title = inLang(githubLang(), '{name} : première version', { name: integ.displayName })) {
+  async function openClaudePr(integ, snap, title = null) {
+    title ??= integ.release
+      ? inLang(githubLang(), '{name} : travail de Claude ({branch})', { name: integ.displayName, branch: snap.branch })
+      : inLang(githubLang(), '{name} : première version', { name: integ.displayName });
     const { data } = await ghFor(integ.launchedBy?.id).post(`/repos/${integ.owner}/${integ.repoName}/pulls`, {
       title,
       head: snap.branch,
