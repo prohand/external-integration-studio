@@ -3,7 +3,7 @@
 // « Demander à Claude » (features) actions, « Jeton Claude » and « Brancher Claude ».
 // -----------------------------------------------------------------------------
 
-import { api, ask, emptyState, extLink, formatDate, h, hold, keepFocus, keyed, navId, notify, notifyError, release } from '../ui.js';
+import { api, ask, emptyState, extLink, formatDate, h, hold, keepFocus, keyed, navId, notify, notifyError, release, scrollHint } from '../ui.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
 import { authDisabled } from '../auth.js';
 import { MINE_SORTS, normalize, phaseBadge, readPref, sortMine, state } from './shared.js';
@@ -571,30 +571,6 @@ function mineRow(integ) {
 }
 
 const MINE_PAGE_SIZE = 25;
-
-/**
- * Phones: the filter tabs scroll sideways. A fade on the right says « there is more »,
- * and the selected tab is brought into view.
- */
-function hintUpdate(bar) {
-  bar.classList.toggle('has-more', bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 2);
-}
-
-let hintBar = null; // the bar on the page: one resize listener for all the bars drawn
-window.addEventListener('resize', () => hintBar?.isConnected && hintUpdate(hintBar), { passive: true });
-
-function scrollHint(bar) {
-  hintBar = bar;
-  if (!bar.dataset.hint) {
-    bar.dataset.hint = '1';
-    bar.addEventListener('scroll', () => hintUpdate(bar), { passive: true });
-  }
-  const current = bar.querySelector('[aria-pressed="true"]');
-  if (current && bar.scrollWidth > bar.clientWidth) {
-    bar.scrollLeft = current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
-  }
-  hintUpdate(bar);
-}
 
 /** Filter tabs, table and pages: redrawn when filters or features change. */
 export function renderMineList() {

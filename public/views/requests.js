@@ -6,7 +6,7 @@
 
 import { api, extLink, formatDate, h, isLoggedOut, keyed } from '../ui.js';
 import { locale, t, tn, ts } from '../i18n.js';
-import { readPref, writePref } from './shared.js';
+import { readPref, waitsForConsent, writePref } from './shared.js';
 import { claudeStopped, isOwnRepo, mine, renderMineList, retryClaude, unqueueButton } from './mine-list.js';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
@@ -80,7 +80,7 @@ export function requestStage(integ, queuePos) {
         tone: 'running',
         detail: integ.imported && !isOwnRepo(integ)
           ? t('dépôt d’un autre compte, rien d’automatique : « Terminer » quand Claude a fini')
-          : (integ.autoPublish ?? mine.endMode) === 'off'
+          : waitsForConsent(integ) || (integ.autoPublish ?? mine.endMode) === 'off'
             ? t('fin du développement à la main : « Terminer » quand Claude a fini')
             : t('en attente du premier passage de la fin automatique'),
       };

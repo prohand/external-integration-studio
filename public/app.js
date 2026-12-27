@@ -23,6 +23,7 @@ import { showSettings } from './views/settings.js';
 import { showStats } from './views/stats.js';
 import { loadServices } from './views/services.js';
 import { loadQuota, setupQuota } from './views/quota.js';
+import { setupThemeSwitch } from './appearance.js';
 
 /** Left menu (computer): folded to its icons, or open. Remembered in this browser. */
 function setupNavFold() {
@@ -44,6 +45,7 @@ function setupNavFold() {
 }
 translatePage(); // the fixed texts of index.html
 setupLangSwitch();
+setupThemeSwitch();
 setupNavFold();
 
 /** Height of the top bar (it grows on phones: simulation strip, wrapped items), for what sticks under it. */
@@ -59,6 +61,8 @@ trackTopbarHeight();
 // --- router --------------------------------------------------------------------
 
 const trail = pageTrail(window);
+// A tab of the page shown (Réglages): the address follows, the page is not drawn again.
+window.addEventListener('eic:address', () => trail.draw());
 let asking = false;
 
 /** The address changed (link, back button, code): the page follows, unless it holds something to save. */

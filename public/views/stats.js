@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 
 import { locale, t, tn } from '../i18n.js';
-import { api, emptyState, errorBox, h, icon, loading, navId, pageHead, setView, statTiles } from '../ui.js';
+import { api, emptyState, errorBox, h, icon, navId, pageHead, setView, skeleton, statTiles } from '../ui.js';
 import { closeStream } from './dev.js';
 
 const num = (n) => Number(n).toLocaleString(locale);
@@ -93,7 +93,7 @@ export async function showStats() {
     actions: [refresh],
   });
   load = async () => {
-    setView(head(), loading());
+    setView(head(), skeleton('tiles'));
     let s;
     try {
       s = await api('stats');
@@ -119,7 +119,7 @@ export async function showStats() {
         { label: t('Publiées'), value: num(totals.published), tone: totals.published ? 'ok' : undefined },
         { label: t('En développement'), value: num(totals.developing), hint: totals.stopped ? t('dont {n} où Claude s’est arrêté', { n: num(totals.stopped) }) : null, tone: totals.stopped ? 'warn' : undefined },
         { label: t('Mises à jour demandées'), value: num(totals.updates), hint: t('« Demander à Claude »') },
-      ]),
+      ], { big: true }),
       h('section', { class: 'panel panel-wide' },
         h('h2', {}, t('Lancements et publications, 12 derniers mois')),
         monthsChart(s.months)),
@@ -131,7 +131,7 @@ export async function showStats() {
               { label: t('Durée moyenne'), value: duration(d.meanHours) },
               { label: t('La plus rapide'), value: duration(d.fastestHours) },
               { label: t('La plus lente'), value: duration(d.slowestHours) },
-            ]),
+            ], { big: true }),
             d.approximate
               ? h('p', { class: 'muted small' }, tn(
                   d.approximate,
@@ -153,7 +153,7 @@ export async function showStats() {
           { label: t('Corrections demandées'), value: num(s.ci.fixAsks), hint: t('après une CI en échec') },
           { label: t('Relances de Claude'), value: num(s.claude.resumes), hint: s.claude.perIntegration === null ? null : t('{n} par intégration en moyenne', { n: num(s.claude.perIntegration) }) },
           { label: t('Intégrations relancées'), value: num(s.claude.resumed), hint: s.claude.integrations ? tn(s.claude.integrations, 'sur {n} suivie', 'sur {n} suivies', { n: num(s.claude.integrations) }) : null },
-        ]),
+        ], { big: true }),
         h('p', { class: 'muted small' }, t('Comptées par la fin automatique du développement : une relance quand Claude s’arrête avant la fin (limite de tours ou d’abonnement), une correction quand la CI de sa pull request échoue.'))),
       s.people.length > 1
         ? h('section', { class: 'panel panel-wide' },

@@ -229,6 +229,9 @@ export function renderChecks(checks) {
   );
 }
 
+/** Imported and never published: nothing is merged nor published by itself until someone says so (as autoPublishMode on the server). */
+export const waitsForConsent = (integ) => Boolean(integ.imported && !integ.release && !integ.autoPublish);
+
 /** A launch or a batch just started: its page, or a notice with a link when another page was opened meanwhile. */
 export function openLaunched(nav, hash, title) {
   if (nav === navId()) location.hash = hash;

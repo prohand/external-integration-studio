@@ -45,26 +45,19 @@ const REFRESH_MS = 60_000;
 const listeners = new Set();
 let timer = null;
 let pop = null;
-// « Tout voir » asked: Réglages scrolls to its « Quotas GitHub » block once drawn.
-let scrollWanted = false;
 
 /** Called again after each read (« À faire » redraws its line). */
 export function onQuota(fn) {
   listeners.add(fn);
 }
 
-/** True once: Réglages was opened from the panel (« Tout voir »). */
-export function takeQuotaScroll() {
-  const wanted = scrollWanted;
-  scrollWanted = false;
-  return wanted;
-}
-
-/** « Tout voir »: on Réglages already, no page change to wait for. */
-function openQuotaSettings() {
-  const block = document.getElementById('reglages-quotas');
-  if (block) block.scrollIntoView({ block: 'start' });
-  else scrollWanted = true;
+/** « Tout voir »: on Réglages already, its tab (the page is not drawn again: nothing typed is lost). */
+function openQuotaSettings(e) {
+  const tab = document.querySelector('[data-settings-tab="quotas"]');
+  if (tab) {
+    e.preventDefault();
+    tab.click();
+  }
   closePop();
 }
 
@@ -163,7 +156,7 @@ function fillPop() {
             h('span', {}, capital(ts(c.source))),
             h('span', { class: 'muted' }, `${num(c.count)}${c.free ? ` ${t('(+{n} gratuits)', { n: num(c.free) })}` : ''}`))))
         : h('p', { class: 'muted small' }, t('Aucun appel pour l’instant.'))),
-    h('a', { href: '#/reglages', class: 'small', onclick: openQuotaSettings }, t('Tout voir dans Réglages →')),
+    h('a', { href: '#/reglages/quotas', class: 'small', onclick: openQuotaSettings }, t('Tout voir dans Réglages →')),
     q.claude?.length
       ? h('div', { class: 'quota-pop-claude' },
           h('strong', {}, t('Abonnements Claude')),

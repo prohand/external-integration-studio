@@ -2,7 +2,7 @@
 // « Mes intégrations »: the import panel (repositories, invitations).
 // -----------------------------------------------------------------------------
 
-import { api, emptyState, errorBox, extLink, formatDate, h, icon, loading, navId, notify, notifyError } from '../ui.js';
+import { api, emptyState, errorBox, extLink, formatDate, h, icon, navId, notify, notifyError, skeleton } from '../ui.js';
 import { fmtTime, normalize } from './shared.js';
 import { mine } from './mine-list.js';
 import { loadInvitations, showMine } from './mine.js';
@@ -90,7 +90,7 @@ export function showImport(tab) {
         h('div', { class: 'import-head' },
           h('h2', { id: 'import-title' }, t('Importer des dépôts')),
           h('button', { class: 'button small icon-button', type: 'button', 'aria-label': t('Fermer'), onclick: closeByUser }, icon('close'))),
-        h('p', { class: 'muted small' }, t('Intégrations Gladys pas encore suivies ici. Après l’import : Demander à Claude, Terminer, publication et forum.')),
+        h('p', { class: 'muted small' }, t('Intégrations Gladys pas encore suivies ici. Après l’import : Demander à Claude, Terminer, publication et forum. Une intégration jamais publiée attend votre accord : rien n’y est fusionné ni publié tout seul (Suivi → Développement).')),
         h('div', { class: 'import-tabs', role: 'tablist' }, tabButtons),
       ),
       body,
@@ -114,7 +114,7 @@ function setTabCount(tabButtons, key, n) {
 }
 
 async function renderImportTab(key, body, tabButtons, { refresh = false } = {}) {
-  body.replaceChildren(loading(key === 'invites' ? t('Lecture des invitations GitHub…') : t('Recherche des intégrations Gladys sur GitHub…')));
+  body.replaceChildren(skeleton('rows', key === 'invites' ? t('Lecture des invitations GitHub…') : t('Recherche des intégrations Gladys sur GitHub…'), { shown: true }));
   let found;
   try {
     const path = IMPORT_TABS[key].path;

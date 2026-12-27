@@ -2,7 +2,7 @@
 // Launch form of one idea, or of an idea of your own (no tracker key: empty form).
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, field, formatDate, h, loading, navId, newNav, pageHead, setView } from '../ui.js';
+import { api, ask, errorBox, field, formatDate, h, loading, navId, newNav, pageHead, setView, skeleton } from '../ui.js';
 import { authDisabled, currentUser } from '../auth.js';
 import { applyDraft, DRAFT_DAYS, draftKey, dropDraft, readDraft, saveDraft } from './drafts.js';
 import { categoryLabel, debounce, defaultRepoName, openLaunched, renderChecks, state } from './shared.js';
@@ -22,7 +22,7 @@ const LANGS = [
 export async function showLaunch(key) {
   const nav = navId();
   closeStream();
-  setView(loading(t('Préparation du formulaire…')));
+  setView(skeleton('form', t('Préparation du formulaire…'), { shown: true }));
   let prefill;
   try {
     prefill = await api(`prefill?idea=${encodeURIComponent(key)}`);

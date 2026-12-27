@@ -86,7 +86,13 @@ export class AutoPilot {
       const list = [];
       for (const integ of this.db.state.integrations) {
         // Few GitHub calls left: wait for the reset (what a person clicks goes first).
-        if (integ.simulate || !integ.repoCreated || this.mode(integ) === 'off' || !this.ghFor(integ).token || this.ghFor(integ).lowQuota?.()) continue;
+        if (integ.simulate || !integ.repoCreated) continue;
+        if (this.mode(integ) === 'off') {
+          // By hand: « will be merged when green… » said by an earlier pass is not true any more.
+          if (integ.autopilot?.last) notes.set(integ.id, false);
+          continue;
+        }
+        if (!this.ghFor(integ).token || this.ghFor(integ).lowQuota?.()) continue;
         const own = await Promise.resolve(this.ownRepo(integ)).catch(() => null);
         if (own) list.push({ id: integ.id, owner: integ.owner, repoName: integ.repoName, launchedBy: integ.launchedBy, mode: this.mode(integ) });
         // « will be merged when green… » said before the repository was left to its owner.

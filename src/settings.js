@@ -108,9 +108,16 @@ export function parseTopics(value) {
 
 export const AUTO_PUBLISH_MODES = ['merge', 'publish', 'off'];
 
-/** End of development of an integration: its own choice (« Fin du développement » of its page), else the one of Réglages. */
-export const autoPublishMode = (settings, integ) =>
-  AUTO_PUBLISH_MODES.includes(integ?.autoPublish) ? integ.autoPublish : (settings?.autoPublish ?? DEFAULT_SETTINGS.autoPublish);
+/**
+ * End of development of an integration: its own choice (« Fin du développement » of its page), else
+ * the one of Réglages. Imported and never published: by hand until someone chooses, or publishes it
+ * (its work is older than the import, nobody asked the app to put it out).
+ */
+export const autoPublishMode = (settings, integ) => {
+  if (AUTO_PUBLISH_MODES.includes(integ?.autoPublish)) return integ.autoPublish;
+  if (integ?.imported && !integ.release) return 'off';
+  return settings?.autoPublish ?? DEFAULT_SETTINGS.autoPublish;
+};
 
 /** Validates a settings update. Secrets: string = set, null = clear, undefined = keep. */
 export function validateSettingsUpdate(body) {

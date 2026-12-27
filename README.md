@@ -29,6 +29,7 @@ Chacun lance sa propre instance, avec son propre jeton GitHub. Il n'y a pas d'in
 - [Sauvegarder /data](#sauvegarder-data)
 - [Supervision et alertes](#supervision-et-alertes)
 - [Langue de l'interface](#langue-de-linterface-français--anglais)
+- [Thème clair ou sombre](#thème-clair-ou-sombre)
 - [Mode simulation](#mode-simulation)
 - [D'où viennent les données](#doù-viennent-les-données)
 - [Développement et tests](#développement-et-tests)
@@ -511,13 +512,14 @@ L'appli s'installe comme une application (PWA) : sur Android et sur ordinateur (
 
 ## Publier dans le store
 
-**Fin du développement automatique** (Réglages → Forum et publication → **Fin du développement**, vérifié toutes les 5 minutes) :
+**Fin du développement automatique** (Réglages → Automatisation → **Fin du développement**, vérifié toutes les 5 minutes) :
 
 - **Tout automatique** (par défaut) : si Claude s'arrête avant la fin (limite de tours, « Reached maximum number of turns », limite de l'abonnement, ou durée maximale de l'exécution), l'appli lui demande de reprendre là où il s'est arrêté (après la remise à zéro pour l'abonnement), 3 fois au plus ; elle n'ouvre jamais de pull request pour un travail inachevé. Une exécution annulée à la main n'est pas relancée. Une pull request venue d'un fork n'est jamais prise pour celle de Claude, donc jamais fusionnée toute seule. Quand Claude a fini et poussé sa branche, l'appli ouvre la pull request et lance la CI. Si la CI échoue, elle demande à Claude de corriger (une fois par commit, 3 fois au plus). Si la pull request est en conflit avec la branche principale, elle demande à Claude de régler le conflit (mêmes limites), puis vous alerte s'il reste. Si la CI est verte, elle fusionne la pull request, puis lance la publication ci-dessous et l'annonce de la sortie sur le forum. Les pull requests de **Dependabot** dont les vérifications sont toutes vertes sont aussi fusionnées, sur les dépôts du compte cible (lancés depuis l'appli ou importés de ce compte).
 - En « tout automatique », le bouton **Publier** fusionne lui-même la pull request de Claude si sa CI est verte (sinon il dit pourquoi : CI en cours, en échec, ou pas encore lancée). L'onglet **Développement** affiche ce que la fin automatique a fait en dernier et pourquoi elle attend (Claude au travail, CI en cours, corrections demandées, erreur…).
 - **Publication automatique** : vous relisez et fusionnez vous-même la pull request ; la publication part dès qu'elle est fusionnée.
 - **Manuelle** : le bouton **Publier**.
 - **Par intégration** : la page de suivi (onglet **Développement**) permet un autre choix que celui des Réglages, pour un seul dépôt.
+- **Intégration importée et jamais publiée** : rien n'y est fusionné ni publié tout seul, quel que soit le réglage, tant que vous n'avez pas donné votre accord : choisissez **Tout automatique** (ou **Publier une fois fusionnée**) sur sa page **Suivi → Développement → Fin du développement de cette intégration**, ou publiez-la vous-même avec **Publier**. Une fois publiée, elle suit **Réglages** comme les autres.
 - **Dépôt d'un autre compte** importé « en collaboration » : rien n'y est automatique (ni pull request, ni fusion, ni relance de Claude, ni publication), quel que soit le réglage. Son propriétaire garde la main. Vos clics sur **Terminer** et **Publier** marchent toujours.
 
 Le nom affiché dans Gladys est limité à **30 caractères** (règle du store) : le formulaire le refuse au-delà, et le lancement en un clic le raccourcit (« Navitia (réseaux de transport français) » → « Navitia »).
@@ -722,11 +724,17 @@ Les clés et jetons ne sont jamais réaffichés.
 L'interface existe en **français** et en **anglais**.
 
 - Par défaut : la langue du navigateur (français si le navigateur est en français, sinon anglais).
-- Le bouton **EN** / **FR** (en bas du menu sur ordinateur, en haut à droite sur téléphone et sur la page de connexion) change de langue. Le choix est gardé dans ce navigateur.
+- Le bouton **EN** / **FR** (en bas du menu sur ordinateur, en haut à droite sur la page de connexion) ou **Réglages → Affichage** (sur téléphone aussi) change de langue. Le choix est gardé dans ce navigateur.
 - Les messages du serveur (erreurs, étapes du lancement, journaux, notes, résultats) sont traduits à l'affichage, y compris ceux déjà enregistrés. Les notifications push arrivent dans la langue de la page au moment où elles ont été activées sur l'appareil.
 - **Réglages → Nouveaux dépôts → Langue des textes publiés sur GitHub** (français par défaut) : README, CLAUDE.md, issue de suivi, pull requests, commits et messages à Claude. La documentation garde ses 4 langues (`docs/fr.md`, `en.md`, `de.md`, `es.md`). Un dépôt lancé dans une langue reste reconnu si on change de langue ensuite.
 - **Réglages → Alertes → Langue des journaux et des alertes** (français par défaut) : journaux du serveur (`docker compose logs`) et alertes envoyées hors de l'appli. Les toutes premières lignes du démarrage restent en français (écrites avant la lecture des réglages).
 - Les annonces du forum restent **toujours en français** : le tracker de la communauté repère les réservations grâce à « Je prends ».
+
+### Thème clair ou sombre
+
+- Par défaut : celui de l'appareil.
+- Le bouton **lune** / **soleil** (en bas du menu sur ordinateur, en haut à droite sur téléphone et sur la page de connexion) passe de l'un à l'autre. Le choix est gardé dans ce navigateur.
+- **Réglages → Affichage → Comme l'appareil** : revenir au choix de l'appareil.
 
 ## Mode simulation
 

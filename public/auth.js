@@ -3,7 +3,7 @@
 // recovery code), first setup, "Mon compte" and "Utilisateurs" pages.
 // -----------------------------------------------------------------------------
 
-import { api, ask, copyText, errorBox, field, formatDate, h, icon, leaveOk, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, statTiles } from './ui.js';
+import { api, ask, copyText, errorBox, field, formatDate, h, icon, leaveOk, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, skeleton, statTiles } from './ui.js';
 import { qrSvg } from './qr.js';
 import { locale, t, tn, tParts, ts } from './i18n.js';
 import { forumAccount } from './forum-account.js';
@@ -1116,7 +1116,7 @@ export async function showAccount() {
   }
   const head = pageHead({ title: t('Mon compte'), intro: t('Vos réglages à vous : sécurité, jetons GitHub et Claude, compte du forum et sessions.') });
   const nav = navId();
-  setView(head, loading());
+  setView(head, skeleton('form'));
   let account;
   try {
     account = await api('account');
@@ -1163,7 +1163,7 @@ export async function showUsers(notice) {
   if (!isAdmin()) return setView(pageHead({ title: t('Utilisateurs') }), errorBox(t('Réservé aux administrateurs.')));
   const head = pageHead({ title: t('Utilisateurs'), intro: t('Comptes, rôles, règles de sécurité et journal des actions sensibles.') });
   const nav = navId();
-  setView(head, loading());
+  setView(head, skeleton('form'));
   let data;
   let audit;
   try {

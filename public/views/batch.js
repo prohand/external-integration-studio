@@ -2,7 +2,7 @@
 // Page of a batch (#/lot/…).
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, extLink, formatDate, h, icon, keepFocus, loading, navId, notifyError, pageHead, setView } from '../ui.js';
+import { api, ask, errorBox, extLink, formatDate, h, icon, keepFocus, navId, notifyError, pageHead, setView, skeleton } from '../ui.js';
 import { t, tn, tParts, ts } from '../i18n.js';
 import { OVERALL_LABELS, phaseBadge, statusBadge } from './shared.js';
 import { claudeStopped } from './mine-list.js';
@@ -59,7 +59,7 @@ export async function showBatch(id) {
   const head = () => pageHead({ back: { href: '#/mes-integrations', label: t('Mes intégrations') }, title: t('Lot de lancements'), actions: [refresh] });
   // A reading failed (server restarting, network): the page stays, read again a bit later.
   const notice = h('p', { class: 'alert alert-warn small', role: 'status', hidden: true });
-  setView(head(), notice, loading());
+  setView(head(), notice, skeleton('rows'));
   const labels = { waiting: t('En attente'), gone: t('Oubliée'), ...OVERALL_LABELS };
   const settled = (batch) => ['done', 'cancelled'].includes(batch.status);
   // A planned batch: « Lancer maintenant » or « Annuler » while it waits for its time.

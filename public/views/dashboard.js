@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 
 import { locale, t, tn, ts } from '../i18n.js';
-import { api, ask, errorBox, extLink, formatDate, h, keyed, navId, notify, notifyError, pageHead, setView } from '../ui.js';
+import { api, ask, errorBox, extLink, formatDate, h, keyed, navId, notify, notifyError, pageHead, setView, skeleton } from '../ui.js';
 import { BATCH_MAX, categoryLabel, defaultRepoName, normalize, openLaunched, state, statusLabel, writePref } from './shared.js';
 
 // --- dashboard -----------------------------------------------------------------
@@ -58,7 +58,7 @@ function renderCard(item, column) {
       ? h(
           'button',
           {
-            class: 'button small button-ghost',
+            class: 'button small button-ghost card-quiet',
             type: 'button',
             title: hidden ? t('Remettre cette idée dans la liste') : t('Mettre cette idée de côté (Bluetooth, WebRTC… pas pour maintenant). Bouton « Masquées » pour la revoir.'),
             onclick: (e) => hideIdeas([item.key], !hidden, e.currentTarget, item.name),
@@ -98,7 +98,8 @@ function renderCard(item, column) {
     h(
       'div',
       { class: 'card-tags' },
-      h(
+      // « Libre » in the « Libre » column: said by the column already.
+      column === 'free' && !item.unknownStatus && statusLabel(item.status) === t('Libre') ? null : h(
         'span',
         { class: `badge status${item.unknownStatus ? ' badge-warn' : ''}`, title: item.unknownStatus ? t('Statut inconnu de l’appli') : null },
         statusLabel(item.status),
@@ -134,7 +135,7 @@ function renderCard(item, column) {
             'span',
             { class: 'card-actions' },
             hideButton,
-            h('a', { class: 'small', href: `#/lancer/${encodeURIComponent(item.key)}` }, t('Personnaliser…')),
+            h('a', { class: 'small card-quiet', href: `#/lancer/${encodeURIComponent(item.key)}` }, t('Personnaliser…')),
             h('button', { class: 'button button-primary', type: 'button', onclick: (e) => quickLaunch(item, e.currentTarget) }, t('Lancer')),
           )
         : hideButton
@@ -370,10 +371,11 @@ function renderDashboard() {
   setView(
     pageHead({
       title: t('Tableau de bord'),
+      wide: true,
       intro: t('Choisissez une idée « Libre » et lancez-la. Les idées d’intégrations externes pour Gladys sont classées par état. Une idée absente du tracker : « Nouvelle intégration ».'),
       // An idea of your own, not in the tracker: the same form, empty.
       actions: [
-        h('a', { class: 'button', href: '#/lancer/', title: t('Lancer une intégration qui n’est pas dans le tracker : vous remplissez le nom, les descriptions et le cahier des charges') }, t('Nouvelle intégration')),
+        h('a', { class: 'button button-primary', href: '#/lancer/', title: t('Lancer une intégration qui n’est pas dans le tracker : vous remplissez le nom, les descriptions et le cahier des charges') }, t('Nouvelle intégration')),
       ],
     }),
     h(
@@ -570,7 +572,7 @@ function resetLimits() {
 export async function showDashboard() {
   const nav = navId();
   if (!state.dashboard) {
-    setView(h('p', { class: 'muted' }, t('Lecture du tracker…')));
+    setView(pageHead({ title: t('Tableau de bord'), wide: true }), skeleton('board', t('Lecture du tracker…'), { shown: true }));
     let data;
     try {
       data = await api('dashboard');

@@ -3,7 +3,7 @@
 // the reminders and the forum batches.
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, extLink, formatDate, h, hold, icon, isLoggedOut, keepFocus, keyed, loading, navId, notify, notifyError, pageHead, release, setView } from '../ui.js';
+import { api, ask, errorBox, extLink, formatDate, h, hold, icon, isLoggedOut, keepFocus, keyed, navId, notify, notifyError, pageHead, release, setView, skeleton } from '../ui.js';
 import { authDisabled } from '../auth.js';
 import { forumMismatch, MINE_SORTS, OVERALL_LABELS, readPref, state, statusBadge, writePref } from './shared.js';
 import { closeStream } from './dev.js';
@@ -115,7 +115,7 @@ export async function showMine() {
     t('Jeton Claude'),
   ));
   const head = () => pageHead({ title: t('Mes intégrations'), actions: [refreshButton, tokenButton, importButton], meta: h('span', { id: 'mine-meta' }) });
-  setView(head(), loading());
+  setView(head(), skeleton('rows'));
   let list;
   try {
     list = await api('launches');

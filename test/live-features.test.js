@@ -69,7 +69,7 @@ test('another account’s repository: nothing automatic, a click of a person sti
 test('imported repository, account of the token not known yet: waits, without an error', async () => {
   await withLaunched(async ({ app, copy, greenPr, pass, now, patch, world }) => {
     await patch({ release: { version: '1.0.0', at: ago(60) } });
-    await copy('mine', 'alice/gladys-mine', { imported: { at: ago(90), by: 'admin' }, release: undefined });
+    await copy('mine', 'alice/gladys-mine', { imported: { at: ago(90), by: 'admin' }, release: undefined, autoPublish: 'merge' });
     const pr = greenPr('alice/gladys-mine');
     const { ownRepo } = app.autopilot;
     app.autopilot.ownRepo = async () => null;
@@ -80,6 +80,27 @@ test('imported repository, account of the token not known yet: waits, without an
     await pass();
     assert.equal(pr.state, 'closed', 'known: merged');
     await world.settlePublish('mine');
+  });
+});
+
+test('imported and never published: nothing merged nor published before someone says so', async () => {
+  await withLaunched(async ({ call, copy, greenPr, pass, now, world, gh, patch }) => {
+    await patch({ release: { version: '1.0.0', at: ago(60) } });
+    const full = 'alice/gladys-old';
+    await copy('old', full, { imported: { at: ago(90), by: 'admin' }, release: undefined });
+    await call('PUT', 'settings', { autoPublish: 'merge' });
+    const pr = greenPr(full);
+    const before = writesOn(gh, full).length;
+    await pass();
+    await pass();
+    assert.equal(pr.state, 'open');
+    assert.equal(writesOn(gh, full).length, before, 'nothing written on its repository');
+    assert.equal(now('old').publish, undefined);
+    assert.equal((await call('PUT', 'launches/old/auto-publish', { mode: 'merge' })).status, 200);
+    await pass();
+    assert.equal(pr.state, 'closed', 'agreed on its page: merged');
+    await world.settlePublish('old');
+    assert.ok(now('old').release, 'then published');
   });
 });
 

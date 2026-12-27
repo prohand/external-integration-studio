@@ -280,8 +280,8 @@ export default {
   'Avec mes droits': 'With my access',
   Invitations: 'Invitations',
   'Importer des dépôts': 'Import repositories',
-  'Intégrations Gladys pas encore suivies ici. Après l’import : Demander à Claude, Terminer, publication et forum.':
-    'Gladys integrations not followed here yet. After the import: Ask Claude, Finish, publishing and forum.',
+  'Intégrations Gladys pas encore suivies ici. Après l’import : Demander à Claude, Terminer, publication et forum. Une intégration jamais publiée attend votre accord : rien n’y est fusionné ni publié tout seul (Suivi → Développement).':
+    'Gladys integrations not followed here yet. After the import: Ask Claude, Finish, publishing and forum. An integration never published waits for your go-ahead: nothing is merged or published on its own (Follow-up → Development).',
   'Lecture des invitations GitHub…': 'Reading GitHub invitations…',
   'Recherche des intégrations Gladys sur GitHub…': 'Looking for Gladys integrations on GitHub…',
   'Invitations à collaborer en attente sur GitHub (les dépôts gladys-… en premier). Une fois acceptées, les intégrations apparaissent dans l’onglet « Avec mes droits ».':
@@ -364,6 +364,9 @@ export default {
   'dépôt d’un autre compte, rien n’y est automatique. L’appli ne fusionne et ne publie rien toute seule.':
     'repository of another account, nothing is automatic there. The app merges and publishes nothing by itself.',
   'Comme dans Réglages': 'As in Settings',
+  'À la main tant qu’elle n’a jamais été publiée': 'By hand until it is first published',
+  'Importée et jamais publiée : rien n’est fusionné ni publié tout seul. Choisissez « Tout automatique » pour laisser faire l’appli.':
+    'Imported and never published: nothing is merged or published on its own. Choose “Fully automatic” to let the app do it.',
   'Comme dans Réglages ({mode})': 'As in Settings ({mode})',
   'Fin du développement enregistrée.': 'End of development saved.',
   'Fin du développement de cette intégration': 'End of development of this integration',

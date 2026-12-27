@@ -2,7 +2,7 @@
 // « Issues et PR » page, and its counter in the menu.
 // -----------------------------------------------------------------------------
 
-import { api, ask, emptyState, errorBox, extLink, h, icon, keepFocus, keyed, loading, navId, notify, notifyError, pageHead, setView, statTiles } from '../ui.js';
+import { api, ask, emptyState, errorBox, extLink, h, icon, keepFocus, keyed, navId, notify, notifyError, pageHead, setView, skeleton, statTiles } from '../ui.js';
 import { currentUser } from '../auth.js';
 import { fmtTime, normalize } from './shared.js';
 import { locale, t, tn, ts } from '../i18n.js';
@@ -194,7 +194,7 @@ export async function showThreads() {
       actions: [refresh],
     });
   if (!threads.data) {
-    setView(head(), loading(t('Lecture des issues et pull requests…')));
+    setView(head(), skeleton('rows', t('Lecture des issues et pull requests…'), { shown: true }));
     try {
       await loadThreads();
     } catch (err) {
