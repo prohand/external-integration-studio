@@ -235,8 +235,15 @@ export function installBranches(app) {
     await withSource(msg('branches'), () => readMissing([...integs.values()], true));
     const results = [];
     let stopped = null;
+    const readable = new Set([...integs.keys()].filter((id) => known.has(id)));
     for (const item of items) {
       const integ = integs.get(String(item.id));
+      // Forgotten meanwhile (branch deleted or pull request opened by hand): read again, a
+      // branch with a new pull request must be kept.
+      if (!stopped && readable.has(integ.id) && !known.has(integ.id)) {
+        await withSource(msg('branches'), () => readMissing([integ], true));
+        if (!known.has(integ.id)) readable.delete(integ.id);
+      }
       const branch = String(item?.branch ?? '').trim();
       const result = { id: integ.id, branch, repo: `${integ.owner}/${integ.repoName}` };
       results.push(result);

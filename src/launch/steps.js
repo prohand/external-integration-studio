@@ -288,7 +288,12 @@ async function stepCustomize(ctx) {
     current?.name === integ.displayName &&
     current?.docker_image === dockerImage(integ.owner, integ.repoName, current.version)
   ) {
-    return { message: msg('Déjà personnalisé (manifeste à jour).') };
+    // Done by a first try whose answer was lost: its commit is still told, the
+    // publication compares with it (nothing developed since).
+    return {
+      message: msg('Déjà personnalisé (manifeste à jour).'),
+      ...(integ.customizeCommit ? { data: { commit: integ.customizeCommit } } : {}),
+    };
   }
 
   // Reference repository: its CI replaces the template's (same names), the
@@ -332,6 +337,8 @@ async function stepCustomize(ctx) {
     tree: tree.sha,
     parents: [ref.object.sha],
   });
+  integ.customizeCommit = commit.sha; // before the push: its answer may be lost
+  await ctx.saveInteg();
   await gh.patch(`${base}/refs/heads/${encodeURIComponent(branch)}`, { sha: commit.sha });
   return {
     message: msg('Commit {sha} : {count} fichiers personnalisés.', { sha: commit.sha.slice(0, 7), count: list.length }),

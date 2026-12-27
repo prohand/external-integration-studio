@@ -106,7 +106,15 @@ export async function openThreads(gh, integrations) {
   let hiddenTracking = 0;
   for (const owner of owners) {
     for (const kind of KINDS) for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const res = await searchOpen(gh, owner, page, kind);
+      let res;
+      try {
+        res = await searchOpen(gh, owner, page, kind);
+      } catch (err) {
+        // Account deleted, renamed or out of reach (422): the others are still shown.
+        if (err.status !== 422 || owners.length === 1) throw err;
+        partial = true;
+        break;
+      }
       const list = Array.isArray(res?.items) ? res.items : [];
       if (res?.incomplete_results) partial = true;
       for (const it of list) {

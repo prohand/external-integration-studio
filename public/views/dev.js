@@ -3,9 +3,9 @@
 // follow screen and the entry point of the page (showFollow).
 // -----------------------------------------------------------------------------
 
-import { api, emptyState, errorBox, extLink, field, formatDate, h, hold, keepFocus, keyed, loading, navId, notify, notifyError, release, setView } from '../ui.js';
+import { api, emptyState, errorBox, extLink, field, formatDate, h, hold, keepFocus, keyed, navId, notify, notifyError, release, setView, skeleton } from '../ui.js';
 import { currentUser } from '../auth.js';
-import { fmtTime } from './shared.js';
+import { fmtTime, waitsForConsent } from './shared.js';
 import { serviceProblem } from './services.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
 import { follow, renderFollow } from './follow.js';
@@ -243,8 +243,11 @@ function endModeField(integ) {
     return h('p', { class: 'alert alert-info small' }, h('strong', {}, `${t('Fin du développement :')} `),
       t('dépôt d’un autre compte, rien n’y est automatique. L’appli ne fusionne et ne publie rien toute seule.'));
   }
-  if (follow.endMode?.dataset.id !== integ.id) {
-    const shared = h('option', { value: '' }, t('Comme dans Réglages'));
+  // Imported, never published: by hand until someone chooses here (or publishes it).
+  const byHand = Boolean(integ.imported && !integ.release);
+  const made = `${integ.id}${byHand ? ':by-hand' : ''}`;
+  if (follow.endMode?.dataset.id !== made) {
+    const shared = h('option', { value: '' }, byHand ? t('À la main tant qu’elle n’a jamais été publiée') : t('Comme dans Réglages'));
     const select = h('select', {
       disabled: currentUser()?.role === 'viewer',
       onchange: async () => {
@@ -262,14 +265,17 @@ function endModeField(integ) {
         if (document.activeElement === document.body) select.focus({ preventScroll: true });
       },
     }, shared, Object.entries(END_MODES).map(([value, label]) => h('option', { value }, label)));
-    api('settings').then((s) => {
+    if (!byHand) api('settings').then((s) => {
       if (END_MODES[s.autoPublish]) shared.textContent = t('Comme dans Réglages ({mode})', { mode: END_MODES[s.autoPublish] });
     }).catch(() => {});
-    follow.endMode = h('div', { class: 'end-mode', 'data-id': integ.id },
+    follow.endMode = h('div', { class: 'end-mode', 'data-id': made },
+      byHand ? h('p', { class: 'alert alert-info small' }, t('Importée et jamais publiée : rien n’est fusionné ni publié tout seul. Choisissez « Tout automatique » pour laisser faire l’appli.')) : null,
       field(t('Fin du développement de cette intégration'), select, {
         hint: t('Tout automatique : fusion quand la CI est verte, puis publication. Publier une fois fusionnée : vous fusionnez, l’appli publie. À la main : rien n’est fait tout seul.'),
       }));
   }
+  const waiting = follow.endMode.querySelector('.alert');
+  if (waiting) waiting.hidden = !waitsForConsent(integ);
   const select = follow.endMode.querySelector('select');
   if (!select.disabled || currentUser()?.role === 'viewer') select.value = integ.autoPublish ?? '';
   return follow.endMode;
@@ -287,7 +293,7 @@ export function renderDev() {
   const el = follow.devEl;
   const snap = follow.dev;
   if (!snap) {
-    el.replaceChildren(endModeField(follow.integ) ?? '', follow.devError ? errorBox(ts(follow.devError)) : loading(t('Lecture de GitHub…')));
+    el.replaceChildren(endModeField(follow.integ) ?? '', follow.devError ? errorBox(ts(follow.devError)) : skeleton('rows', t('Lecture de GitHub…'), { shown: true }));
     return el;
   }
   if (snap.simulated) {
@@ -518,6 +524,12 @@ document.addEventListener('visibilitychange', () => {
   else if (devWanted && follow.tab === 'dev' && follow.integ?.id === devWanted) openDevStream(devWanted);
 });
 
+/** Journal of the steps running (launch, publication), as the server has it; the next lines come one by one. */
+function liveLines() {
+  const steps = [...(follow.integ.stepList ?? []), ...(follow.integ.publish?.stepList ?? [])];
+  follow.live = Object.fromEntries(steps.filter((s) => s.status === 'running').map((s) => [s.id, [...(s.log ?? [])]]));
+}
+
 /** « Actualiser » of the follow page: read again, the live streams opened again. */
 export function refreshFollow() {
   if (!follow.integ) return location.reload();
@@ -528,6 +540,7 @@ export function refreshFollow() {
 export async function showFollow(id, tab) {
   const nav = navId();
   closeStream();
+  follow.endMode = null; // made again: the choice of Réglages may have changed
   if (follow.integ?.id !== id) {
     follow.open = new Set();
     follow.live = {};
@@ -536,7 +549,7 @@ export async function showFollow(id, tab) {
     follow.devError = null;
     follow.devEl = null;
     follow.compose = null;
-    setView(loading());
+    setView(skeleton('rows'));
   }
   follow.tab = tab === 'dev' ? 'dev' : 'lancement';
   let integ;
@@ -549,13 +562,14 @@ export async function showFollow(id, tab) {
   // Another page opened meanwhile: nothing drawn, no stream opened.
   if (nav !== navId()) return;
   follow.integ = integ;
+  liveLines();
   renderFollow();
 
   if (stream) return;
   stream = watchStream(new EventSource(`api/launches/${encodeURIComponent(id)}/events`));
   stream.addEventListener('launch', (e) => {
     follow.integ = JSON.parse(e.data);
-    for (const step of follow.integ.stepList) if (step.status !== 'running') delete follow.live[step.id];
+    liveLines();
     renderFollow();
   });
   stream.addEventListener('log', (e) => {
@@ -563,6 +577,8 @@ export async function showFollow(id, tab) {
     (follow.live[entry.step] ??= []).push(entry);
     const pre = document.querySelector(`pre[data-log="${CSS.escape(entry.step)}"]`);
     if (pre) {
+      const count = pre.closest('details')?.querySelector('summary');
+      if (count) count.textContent = t('Journal ({n})', { n: follow.live[entry.step].length });
       pre.append(
         h('span', { class: `log-${entry.level}` }, `${new Date(entry.t).toLocaleTimeString(locale)}  ${ts(entry.message)}\n`),
       );

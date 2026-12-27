@@ -21,7 +21,7 @@ const CLAIM = new RegExp(
     String.raw`\bje\s+suis\s+(?:d[ée]j[àa]\s+)?sur\b`,
     String.raw`\bje\s+travaille\s+(?:actuellement\s+|d[ée]j[àa]\s+)?sur\b`,
     String.raw`\bje\s+suis\s+en\s+train\s+d['’]en\s+faire\s+une\s+pour\b`,
-    String.raw`\bi\s+(?:will|['’]ll)\s+take\b`,
+    String.raw`\bi(?:\s+will|['’]ll)\s+take\b`,
     String.raw`\bi\s+take\b`,
     String.raw`\bi['’]m\s+(?:taking|(?:already\s+)?working\s+on)\b`,
   ].join('|'),
@@ -46,6 +46,8 @@ export function postText(cooked) {
     )
     .replace(/<aside[\s\S]*?<\/aside>/gi, ' ')
     .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, ' ')
+    // List written with blank lines between its items: « <li>\n<p>Ring</p> ».
+    .replace(/(<li\b[^>]*>)\s*<p\b[^>]*>/gi, '$1')
     .replace(/<(\/?)(ul|ol)\b[^>]*>|<li\b[^>]*>/gi, (tag, closing, list) => {
       if (list) {
         depth = Math.max(0, depth + (closing ? -1 : 1));
@@ -118,12 +120,15 @@ export function claimsOfPost(text) {
 }
 
 // Words around a name that say nothing about it ("ewelink en local", "Lutron aussi").
-const FILLER = /\s+(?:aussi|également|egalement|en local|en cloud|en bêta|en beta|encore libres?|si possible|de mon côté|on my end|!+)$/i;
+const FILLER = /\s+(?:aussi|également|egalement|en local|en cloud|en bêta|en beta|encore libres?|si possible|de mon côté|pour commencer|pour ma part|pour l['’]instant|pour le moment|du coup|donc|ce soir|ce week-?end|cette semaine|on my end|!+)$/i;
+// … and before it (« la Freebox », « aussi l’intégration de Netatmo »).
+const LEAD = /^(?:(?:aussi|également|egalement|donc|les?|la|une?|du|des?|the|int[ée]grations?|integrations?)\s+|[ld]['’]\s*)/i;
 const NOISE = new Set(['gladys', 'integration', 'integrations', 'externe', 'external']);
 
 /**
  * Names in a claim: "Verisure et Xbox" -> [Verisure, Xbox];
- * "MET Norway (Met.no)" -> [MET Norway, Met.no]; "tado° (P1 n° 32)" -> [tado°].
+ * "MET Norway (Met.no)" -> [MET Norway, Met.no]; "tado° (P1 n° 32)" -> [tado°];
+ * "la Freebox" -> [la Freebox, Freebox].
  */
 export function claimNames(text) {
   const out = [];
@@ -136,6 +141,10 @@ export function claimNames(text) {
     let name = part.trim();
     while (FILLER.test(name)) name = name.replace(FILLER, '');
     if (name.length >= 2 && name.length <= 60) out.push(name);
+    let bare = name;
+    while (LEAD.test(bare)) bare = bare.replace(LEAD, '');
+    // Both are kept: « La Poste » is a name too.
+    if (bare !== name && bare.length >= 2 && bare.length <= 60) out.push(bare);
   }
   return out;
 }

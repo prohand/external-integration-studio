@@ -212,18 +212,18 @@ export function keepFocus(redraw) {
   const scroll = active?.scrollTop;
   redraw();
   if (!active || active === document.body || document.activeElement === active) return;
-  if (!active.isConnected) {
-    // Nothing else took the focus meanwhile.
-    if (place && document.activeElement === document.body) document.querySelectorAll(place.selector)[place.rank]?.focus({ preventScroll: true });
-    return;
-  }
-  active.focus({ preventScroll: true });
+  // Rebuilt: the new one, unless something else took the focus meanwhile.
+  const target = active.isConnected
+    ? active
+    : place && document.activeElement === document.body ? document.querySelectorAll(place.selector)[place.rank] : null;
+  if (!target) return;
+  target.focus({ preventScroll: true });
   try {
-    if (range) active.setSelectionRange(...range);
+    if (range) target.setSelectionRange(...range);
   } catch {
     /* no caret in this field */
   }
-  if (scroll) active.scrollTop = scroll;
+  if (scroll) target.scrollTop = scroll;
 }
 
 function drawView(children) {
@@ -264,11 +264,41 @@ export function loading(text = t('Chargement…')) {
   return h('p', { class: 'muted loading' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), text);
 }
 
-/** Page header: optional back link, title with badges, intro text. */
-export function pageHead({ title, back, badges, intro, meta, actions } = {}) {
+/** The address of a tab of the page shown: no new entry in the history, nothing drawn again. */
+export function replaceAddress(hash) {
+  if (location.hash === hash) return;
+  history.replaceState(history.state, '', `${location.href.split('#')[0]}${hash}`);
+  window.dispatchEvent(new Event('eic:address'));
+}
+
+const bone = (kind) => h('span', { class: `bone bone-${kind}` });
+const times = (n, make) => Array.from({ length: n }, make);
+// Outline of what is coming, by kind of page.
+const SKELETONS = {
+  rows: () => times(6, () => h('div', { class: 'bone-row' }, bone('round'), h('span', { class: 'bone-lines' }, bone('title'), bone('text')), bone('pill'))),
+  board: () => h('div', { class: 'bone-board' }, times(3, (_, col) => h('div', { class: 'bone-block' }, bone('title'), times(3 - col, () => h('div', { class: 'bone-card' }, bone('title'), bone('text'), bone('pill')))))),
+  tiles: () => [
+    h('div', { class: 'bone-tiles' }, times(4, () => h('div', { class: 'bone-block' }, bone('text'), bone('number')))),
+    h('div', { class: 'bone-block' }, bone('title'), bone('chart')),
+  ],
+  form: () => times(2, () => h('div', { class: 'bone-block' }, bone('title'), times(3, () => [bone('text'), bone('field')]))),
+};
+
+/**
+ * A page or a panel being read: the outline of what is coming ('rows', 'board',
+ * 'tiles', 'form'). `text`: said to screen readers; `shown`: written above too (long readings).
+ */
+export function skeleton(kind, text = t('Chargement…'), { shown = false } = {}) {
+  return h('div', { class: 'loading skeleton', role: 'status' },
+    h('p', { class: shown ? 'muted small' : 'visually-hidden' }, text),
+    h('div', { class: 'skeleton-shapes', 'aria-hidden': 'true' }, SKELETONS[kind]()));
+}
+
+/** Page header: optional back link, title with badges, intro text. `wide`: the page uses the whole width. */
+export function pageHead({ title, back, badges, intro, meta, actions, wide = false } = {}) {
   return h(
     'header',
-    { class: 'page-head' },
+    { class: `page-head${wide ? ' page-head-wide' : ''}` },
     back ? h('a', { class: 'back-link', href: back.href }, h('span', { 'aria-hidden': 'true' }, '←'), back.label) : null,
     h('div', { class: 'page-title' }, h('h1', {}, title), badges ?? null, actions ? h('div', { class: 'page-actions' }, actions) : null),
     meta ? h('p', { class: 'page-meta' }, meta) : null,
@@ -276,11 +306,11 @@ export function pageHead({ title, back, badges, intro, meta, actions } = {}) {
   );
 }
 
-/** Row of small summary tiles: [{ label, value, tone: 'ok' | 'warn' | 'error' | undefined }]. */
-export function statTiles(items) {
+/** Row of small summary tiles: [{ label, value, tone: 'ok' | 'warn' | 'error' | undefined }]. `big`: the numbers are what the page is about. */
+export function statTiles(items, { big = false } = {}) {
   return h(
     'dl',
-    { class: 'stat-tiles' },
+    { class: `stat-tiles${big ? ' stat-tiles-big' : ''}` },
     items.filter(Boolean).map(({ label, value, tone, hint }) =>
       h('div', { class: `stat-tile${tone ? ` stat-${tone}` : ''}` }, h('dt', {}, label), h('dd', {}, value), hint ? h('p', { class: 'stat-hint' }, hint) : null),
     ),
@@ -293,6 +323,9 @@ const ICONS = {
   flask:
     '<path d="M10 2v7.5a2 2 0 0 1-.2.9L4.7 20.5a1 1 0 0 0 .9 1.5h12.8a1 1 0 0 0 .9-1.5l-5.1-10.1a2 2 0 0 1-.2-.9V2"/><path d="M8.5 2h7M7 16h10"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/>',
+  contrast: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 7l6.7-1M12 12h9M12 17l6.7 1"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   message: '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
@@ -443,4 +476,28 @@ export function ask(message, { ok = t('Confirmer'), cancel = t('Annuler'), dange
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else resolve(window.confirm(message)); // very old browsers
   });
+}
+
+/**
+ * Phones: the filter tabs scroll sideways. A fade on the right says « there is more »,
+ * and the selected tab is brought into view.
+ */
+function hintUpdate(bar) {
+  bar.classList.toggle('has-more', bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 2);
+}
+
+let hintBar = null; // the bar on the page: one resize listener for all the bars drawn
+
+export function scrollHint(bar) {
+  if (!hintBar) window.addEventListener('resize', () => hintBar.isConnected && hintUpdate(hintBar), { passive: true });
+  hintBar = bar;
+  if (!bar.dataset.hint) {
+    bar.dataset.hint = '1';
+    bar.addEventListener('scroll', () => hintUpdate(bar), { passive: true });
+  }
+  const current = bar.querySelector('[aria-pressed="true"]');
+  if (current && bar.scrollWidth > bar.clientWidth) {
+    bar.scrollLeft = current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
+  }
+  hintUpdate(bar);
 }

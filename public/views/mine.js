@@ -3,7 +3,7 @@
 // the reminders and the forum batches.
 // -----------------------------------------------------------------------------
 
-import { api, ask, errorBox, extLink, formatDate, h, hold, icon, isLoggedOut, keepFocus, keyed, loading, navId, notify, notifyError, pageHead, release, setView } from '../ui.js';
+import { api, ask, errorBox, extLink, formatDate, h, hold, icon, isLoggedOut, keepFocus, keyed, navId, notify, notifyError, pageHead, release, setView, skeleton } from '../ui.js';
 import { authDisabled } from '../auth.js';
 import { forumMismatch, MINE_SORTS, OVERALL_LABELS, readPref, state, statusBadge, writePref } from './shared.js';
 import { closeStream } from './dev.js';
@@ -115,7 +115,7 @@ export async function showMine() {
     t('Jeton Claude'),
   ));
   const head = () => pageHead({ title: t('Mes intégrations'), actions: [refreshButton, tokenButton, importButton], meta: h('span', { id: 'mine-meta' }) });
-  setView(head(), loading());
+  setView(head(), skeleton('rows'));
   let list;
   try {
     list = await api('launches');
@@ -221,11 +221,10 @@ export async function showMine() {
     head(),
     todo,
     batchHost,
-    mine.list.length
-      ? h('div', { class: 'mine-filters' },
-          h('div', { class: 'seg', id: 'mine-tabs', role: 'group', 'aria-label': t('Filtrer par état') }),
-          h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect, sortSelect))
-      : null,
+    // Hidden while the list is empty, there as soon as « Actualiser » finds something.
+    h('div', { class: 'mine-filters', id: 'mine-filters', hidden: !mine.list.length },
+      h('div', { class: 'seg', id: 'mine-tabs', role: 'group', 'aria-label': t('Filtrer par état') }),
+      h('div', { class: 'mine-filters-right' }, search, typeSelect, scopeSelect, sortSelect)),
     h('div', { id: 'mine-list' }),
   );
   renderMineList();
@@ -351,7 +350,11 @@ function batchSection(kind, batch, info) {
       : '';
     if (mismatch.textContent !== warning) mismatch.replaceChildren(...(warning ? [h('p', { class: 'alert alert-warn' }, warning)] : []));
   };
-  text.addEventListener('input', refresh);
+  text.addEventListener('input', () => {
+    if (text.value === batch.message) delete text.dataset.edited;
+    else text.dataset.edited = '1';
+    refresh();
+  });
   refresh();
   const result = h('div');
   const post = h(
@@ -450,7 +453,8 @@ async function renderForumBatch() {
     host.replaceChildren(errorBox(err.message));
     return;
   }
-  host.replaceChildren(
+  // « Actualiser »: a message being written is not replaced (posted, the page is drawn again).
+  if (!host.querySelector('[data-edited]')) host.replaceChildren(
     ...['reserve', 'release'].filter((kind) => info[kind].pending.length).map((kind) => batchSection(kind, info[kind], info)),
   );
   mine.todo.reserve = info.reserve.pending.length;

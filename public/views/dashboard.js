@@ -3,8 +3,8 @@
 // -----------------------------------------------------------------------------
 
 import { locale, t, tn, ts } from '../i18n.js';
-import { api, ask, errorBox, extLink, formatDate, h, navId, notify, notifyError, pageHead, setView } from '../ui.js';
-import { BATCH_MAX, categoryLabel, defaultRepoName, normalize, state, statusLabel, writePref } from './shared.js';
+import { api, ask, errorBox, extLink, formatDate, h, keyed, navId, notify, notifyError, pageHead, setView, skeleton } from '../ui.js';
+import { BATCH_MAX, categoryLabel, defaultRepoName, normalize, openLaunched, state, statusLabel, writePref } from './shared.js';
 
 // --- dashboard -----------------------------------------------------------------
 
@@ -58,7 +58,7 @@ function renderCard(item, column) {
       ? h(
           'button',
           {
-            class: 'button small button-ghost',
+            class: 'button small button-ghost card-quiet',
             type: 'button',
             title: hidden ? t('Remettre cette idée dans la liste') : t('Mettre cette idée de côté (Bluetooth, WebRTC… pas pour maintenant). Bouton « Masquées » pour la revoir.'),
             onclick: (e) => hideIdeas([item.key], !hidden, e.currentTarget, item.name),
@@ -98,7 +98,8 @@ function renderCard(item, column) {
     h(
       'div',
       { class: 'card-tags' },
-      h(
+      // « Libre » in the « Libre » column: said by the column already.
+      column === 'free' && !item.unknownStatus && statusLabel(item.status) === t('Libre') ? null : h(
         'span',
         { class: `badge status${item.unknownStatus ? ' badge-warn' : ''}`, title: item.unknownStatus ? t('Statut inconnu de l’appli') : null },
         statusLabel(item.status),
@@ -134,7 +135,7 @@ function renderCard(item, column) {
             'span',
             { class: 'card-actions' },
             hideButton,
-            h('a', { class: 'small', href: `#/lancer/${encodeURIComponent(item.key)}` }, t('Personnaliser…')),
+            h('a', { class: 'small card-quiet', href: `#/lancer/${encodeURIComponent(item.key)}` }, t('Personnaliser…')),
             h('button', { class: 'button button-primary', type: 'button', onclick: (e) => quickLaunch(item, e.currentTarget) }, t('Lancer')),
           )
         : hideButton
@@ -149,7 +150,7 @@ async function hideIdeas(keys, hide, button, name) {
   if (button) button.disabled = true;
   try {
     const { hidden } = await api('ideas/hidden', { method: 'PUT', body: { keys, hidden: hide } });
-    state.dashboard.hidden = hidden;
+    if (state.dashboard) state.dashboard.hidden = hidden; // null: read again on the next visit
     if (hide) {
       for (const k of keys) state.selection.delete(k);
       renderBatchBar();
@@ -233,10 +234,11 @@ async function quickLaunch(item, button) {
       : t('Lancer « {name} » ?\n\nLe dépôt public {repo} va être créé sur GitHub, avec son issue de suivi.\n\nTout est rempli depuis le tracker ; Claude rédige ensuite les descriptions.', { name: item.name, repo });
   if (!(await ask(message, { ok: simulated ? t('Simuler') : t('Lancer') }))) return;
   button.disabled = true;
+  const nav = navId();
   try {
     const launch = await api('launches/quick', { method: 'POST', body: { ideaKey: item.key } });
     state.dashboard = null;
-    location.hash = `#/suivi/${launch.id}`;
+    openLaunched(nav, `#/suivi/${launch.id}`, item.name);
   } catch (err) {
     notifyError(err.message);
     button.disabled = false;
@@ -310,7 +312,7 @@ function renderDashboard() {
   const data = state.dashboard;
   const categories = state.status?.categories ?? [];
 
-  const search = h('input', {
+  const search = keyed('dash:search', h('input', {
     type: 'search',
     placeholder: t('Rechercher (nom, description, dépôt…)'),
     value: state.search,
@@ -320,9 +322,9 @@ function renderDashboard() {
       resetLimits();
       renderColumns();
     },
-  });
+  }));
 
-  const select = h(
+  const select = keyed('dash:category', h(
     'select',
     {
       'aria-label': t('Catégorie'),
@@ -334,7 +336,7 @@ function renderDashboard() {
     },
     h('option', { value: '' }, t('Toutes les catégories')),
     categories.map((c) => h('option', { value: c.key, selected: state.category === c.key }, categoryLabel(c.key))),
-  );
+  ));
 
   const refresh = h(
     'button',
@@ -369,10 +371,11 @@ function renderDashboard() {
   setView(
     pageHead({
       title: t('Tableau de bord'),
+      wide: true,
       intro: t('Choisissez une idée « Libre » et lancez-la. Les idées d’intégrations externes pour Gladys sont classées par état. Une idée absente du tracker : « Nouvelle intégration ».'),
       // An idea of your own, not in the tracker: the same form, empty.
       actions: [
-        h('a', { class: 'button', href: '#/lancer/', title: t('Lancer une intégration qui n’est pas dans le tracker : vous remplissez le nom, les descriptions et le cahier des charges') }, t('Nouvelle intégration')),
+        h('a', { class: 'button button-primary', href: '#/lancer/', title: t('Lancer une intégration qui n’est pas dans le tracker : vous remplissez le nom, les descriptions et le cahier des charges') }, t('Nouvelle intégration')),
       ],
     }),
     h(
@@ -521,6 +524,7 @@ function renderBatchBar() {
         return;
       }
       launchButton.disabled = true;
+      const nav = navId();
       try {
         const batch = await api('batches', {
           method: 'POST',
@@ -529,7 +533,7 @@ function renderBatchBar() {
         state.batchStartAt = '';
         state.selection.clear();
         state.dashboard = null;
-        location.hash = `#/lot/${batch.id}`;
+        openLaunched(nav, `#/lot/${batch.id}`, t('Lot de lancements'));
       } catch (err) {
         notifyError(err.message);
         launchButton.disabled = false;
@@ -568,7 +572,7 @@ function resetLimits() {
 export async function showDashboard() {
   const nav = navId();
   if (!state.dashboard) {
-    setView(h('p', { class: 'muted' }, t('Lecture du tracker…')));
+    setView(pageHead({ title: t('Tableau de bord'), wide: true }), skeleton('board', t('Lecture du tracker…'), { shown: true }));
     let data;
     try {
       data = await api('dashboard');

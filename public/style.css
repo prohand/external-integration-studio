@@ -46,20 +46,20 @@
   --glass-shadow: 0 18px 50px rgba(44, 62, 118, 0.13), 0 2px 8px rgba(44, 62, 118, 0.05);
   --switch-off: rgba(28, 35, 52, 0.16);
   --text: #1c2334;
-  --muted: #7c8396;
+  --muted: #565d72;
   --border: rgba(28, 35, 52, 0.08);
   --border-strong: rgba(28, 35, 52, 0.14);
   --ink: #1c2334;
   --ink-text: #ffffff;
   --ink-hover: #2c3650;
-  --primary: #3d6df0;
+  --primary: #3463e6;
   --primary-hover: #2f5bd7;
   --primary-soft: rgba(61, 109, 240, 0.12);
   --primary-text: #ffffff;
   --switch-on: #3d6df0;
   --exists: #8e8e93;
-  --progress: #f59e0b;
-  --free: #22c55e;
+  --progress: #d97706;
+  --free: #16a34a;
   --warn-bg: rgba(245, 158, 11, 0.14);
   --warn-text: #a15c07;
   --error-bg: rgba(239, 68, 68, 0.12);
@@ -84,48 +84,47 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1120;
-    --scene: radial-gradient(76% 78% at 12% -10%, rgba(70, 100, 200, 0.45), transparent 60%),
-      radial-gradient(62% 72% at 95% 8%, rgba(160, 90, 120, 0.3), transparent 55%),
-      radial-gradient(69% 89% at 85% 100%, rgba(110, 80, 180, 0.35), transparent 60%);
-    --surface: rgba(32, 38, 58, 0.55);
-    --surface-2: rgba(32, 38, 58, 0.4);
-    --surface-solid: #1b2134;
-    --fill: rgba(255, 255, 255, 0.08);
-    --fill-strong: rgba(255, 255, 255, 0.14);
-    --glass-border: rgba(255, 255, 255, 0.09);
-    --glass-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-    --switch-off: rgba(255, 255, 255, 0.2);
-    --text: #eef1f8;
-    --muted: #98a0b5;
-    --border: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.14);
-    --ink: #eef1f8;
-    --ink-text: #141a2c;
-    --ink-hover: #ffffff;
-    --primary: #7d9cff;
-    --primary-hover: #9cb4ff;
-    --primary-soft: rgba(125, 156, 255, 0.16);
-    --primary-text: #141a2c;
-    --switch-on: #5b82f5;
-    --exists: #8e8e93;
-    --progress: #fbbf24;
-    --free: #4ade80;
-    --warn-bg: rgba(251, 191, 36, 0.14);
-    --warn-text: #fcd34d;
-    --error-bg: rgba(248, 113, 113, 0.14);
-    --error-text: #fca5a5;
-    --info-bg: rgba(125, 156, 255, 0.16);
-    --info-text: #b4c6ff;
-    --ok-bg: rgba(74, 222, 128, 0.14);
-    --ok-text: #86efac;
-    --topbar-bg: rgba(20, 25, 42, 0.72);
-    --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6);
-    --ring: 0 0 0 3px rgba(125, 156, 255, 0.3);
-    color-scheme: dark;
-  }
+/* Set on <html> by theme.js: the choice of this browser, else the one of the system. */
+:root[data-theme='dark'] {
+  --bg: #0d1120;
+  --scene: radial-gradient(76% 78% at 12% -10%, rgba(70, 100, 200, 0.45), transparent 60%),
+    radial-gradient(62% 72% at 95% 8%, rgba(160, 90, 120, 0.3), transparent 55%),
+    radial-gradient(69% 89% at 85% 100%, rgba(110, 80, 180, 0.35), transparent 60%);
+  --surface: rgba(32, 38, 58, 0.55);
+  --surface-2: rgba(32, 38, 58, 0.4);
+  --surface-solid: #1b2134;
+  --fill: rgba(255, 255, 255, 0.08);
+  --fill-strong: rgba(255, 255, 255, 0.14);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  --switch-off: rgba(255, 255, 255, 0.2);
+  --text: #eef1f8;
+  --muted: #98a0b5;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --ink: #eef1f8;
+  --ink-text: #141a2c;
+  --ink-hover: #ffffff;
+  --primary: #7d9cff;
+  --primary-hover: #9cb4ff;
+  --primary-soft: rgba(125, 156, 255, 0.16);
+  --primary-text: #141a2c;
+  --switch-on: #5b82f5;
+  --exists: #8e8e93;
+  --progress: #fbbf24;
+  --free: #4ade80;
+  --warn-bg: rgba(251, 191, 36, 0.14);
+  --warn-text: #fcd34d;
+  --error-bg: rgba(248, 113, 113, 0.14);
+  --error-text: #fca5a5;
+  --info-bg: rgba(125, 156, 255, 0.16);
+  --info-text: #b4c6ff;
+  --ok-bg: rgba(74, 222, 128, 0.14);
+  --ok-text: #86efac;
+  --topbar-bg: rgba(20, 25, 42, 0.72);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6);
+  --ring: 0 0 0 3px rgba(125, 156, 255, 0.3);
+  color-scheme: dark;
 }
 
 /* --- base ------------------------------------------------------------------- */
@@ -648,10 +647,21 @@ select {
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
-  padding: 0.85rem;
+  padding: 1.05rem 0.85rem 0.85rem;
   background: color-mix(in srgb, var(--text) 2.5%, transparent);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  position: relative;
+  overflow: hidden;
+}
+
+/* Its state in colour: a band at the top, and its count. */
+.column::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: var(--accent);
 }
 
 .column-exists {
@@ -660,10 +670,14 @@ select {
 
 .column-progress {
   --accent: var(--progress);
+  --count-bg: var(--warn-bg);
+  --count-text: var(--warn-text);
 }
 
 .column-free {
   --accent: var(--free);
+  --count-bg: var(--ok-bg);
+  --count-text: var(--ok-text);
 }
 
 .column-head {
@@ -679,14 +693,6 @@ select {
   gap: 0.55rem;
 }
 
-.column-head h2::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
 .column > .muted.small {
   margin: -0.35rem 0 0.15rem;
 }
@@ -696,14 +702,13 @@ select {
 }
 
 .column-head .counter {
-  font-size: 0.78rem;
-  font-weight: 550;
+  font-size: 0.85rem;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
-  padding: 0.05rem 0.5rem;
-  border-radius: 6px;
-  color: var(--muted);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  padding: 0.1rem 0.65rem;
+  border-radius: 999px;
+  color: var(--count-text, var(--muted));
+  background: var(--count-bg, var(--fill));
 }
 
 .card {
@@ -798,7 +803,9 @@ select {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin-top: 0.15rem;
+  margin-top: 0.25rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--border);
 }
 
 .card-foot:has(> .card-links:empty):not(:has(.card-actions)) {
@@ -825,6 +832,18 @@ select {
 
 .card-actions .button.small {
   padding: 0.3rem 0.7rem;
+}
+
+/* « Masquer », « Personnaliser… »: behind « Lancer ». */
+.card-quiet,
+.button-ghost.card-quiet {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.card-quiet:hover {
+  color: var(--text);
 }
 
 /* Put aside with « Masquer », shown with « Masquées (N) ». */
@@ -1095,6 +1114,7 @@ fieldset > .button {
 
 .tabs {
   display: flex;
+  max-width: var(--content);
   gap: 1.5rem;
   border-bottom: 1px solid var(--border);
   margin: 1.25rem 0;
@@ -1505,9 +1525,24 @@ progress::-moz-progress-bar {
 /* --- small screens ---------------------------------------------------------------------- */
 
 @media (max-width: 640px) {
+  /* One line: the name of the page gives way (« … »). */
   .topbar {
-    gap: 0.5rem 1rem;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
     padding: 0.6rem 1rem;
+  }
+
+  .topbar > :not(.page-name):not(#mode) {
+    flex-shrink: 0;
+  }
+
+  .topbar:has(#mode:not([hidden])) {
+    flex-wrap: wrap;
+  }
+
+  /* Logged in: the language is in Réglages → Affichage. */
+  body:not(.logged-out) #lang-switch {
+    display: none;
   }
 
   /* Phones: the tabs in a bar fixed at the bottom of the screen (thumb reach),
@@ -1697,6 +1732,10 @@ progress::-moz-progress-bar {
   cursor: pointer;
 }
 
+.theme-switch {
+  padding: 0 0.4rem;
+}
+
 .lang-switch:hover {
   background: var(--fill);
   color: var(--text);
@@ -1781,6 +1820,17 @@ body.logged-out .quota-gauge {
   color: var(--error-text);
 }
 
+.quota-warn .quota-gauge-value {
+  color: var(--warn-text);
+}
+
+/* Small phones: the number alone, its colour says the rest. */
+@media (max-width: 430px) {
+  .quota-gauge .quota-bar {
+    display: none;
+  }
+}
+
 .quota-unknown .quota-bar span {
   width: 0 !important;
 }
@@ -1816,16 +1866,23 @@ body.logged-out .quota-gauge {
     border-radius: 999px;
   }
 
-  #quota:not([hidden]) ~ .user-box {
+  #quota:not([hidden]) ~ .user-box,
+  #quota:not([hidden]) ~ .topbar-foot {
     margin-left: 0;
   }
 
+  .quota-gauge-label,
   .quota-gauge-limit {
     display: none;
   }
 
   .quota-gauge .quota-bar {
     width: 32px;
+  }
+
+  /* After the rule of medium screens above: every pixel counts on one line. */
+  .topbar {
+    column-gap: 0.5rem;
   }
 
   .quota-gauge-head {
@@ -2006,6 +2063,7 @@ body.logged-out .page-name {
 .button-wide {
   width: 100%;
   justify-content: center;
+  white-space: normal; /* long labels on a narrow phone */
 }
 
 .auth-sep {
@@ -2566,6 +2624,116 @@ form[inert] {
   }
 }
 
+/* Outline of a page being read (skeleton() in ui.js). */
+.loading.skeleton {
+  display: block;
+  max-width: var(--content);
+}
+
+.loading.skeleton:has(.bone-board) {
+  max-width: none;
+}
+
+.skeleton-shapes {
+  display: grid;
+  gap: 0.75rem;
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.bone {
+  display: block;
+  height: 0.75rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+}
+
+.bone-title {
+  width: 45%;
+  height: 0.95rem;
+}
+
+.bone-text {
+  width: 75%;
+}
+
+.bone-number {
+  width: 40%;
+  height: 1.7rem;
+}
+
+.bone-field {
+  height: 2.4rem;
+}
+
+.bone-pill {
+  width: 5.5rem;
+  height: 1.7rem;
+}
+
+.bone-round {
+  flex: none;
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+.bone-chart {
+  height: 11rem;
+  border-radius: var(--radius);
+}
+
+.bone-row,
+.bone-block,
+.bone-card {
+  padding: 1rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.bone-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.bone-lines {
+  flex: 1;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.bone-block,
+.bone-card {
+  display: grid;
+  align-content: start;
+  gap: 0.7rem;
+}
+
+.bone-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+
+.bone-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .bone-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .gen-list {
   margin: 0;
   padding-left: 1.2rem;
@@ -2697,6 +2865,23 @@ fieldset > p {
   border-radius: 50%;
   background: var(--tone);
   display: var(--tone-display, none);
+}
+
+/* Statistiques: the numbers are what the page is about. */
+.stat-tiles-big .stat-tile dt {
+  font-size: 0.85rem;
+}
+
+.stat-tiles-big .stat-tile dd {
+  font-size: 1.9rem;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-tiles-big .stat-hint {
+  font-size: 0.8rem;
 }
 
 .stat-hint {
@@ -3514,35 +3699,45 @@ fieldset > p {
 
 /* --- settings: sections, save bar, long help texts ------------------------------------ */
 
-.section-nav {
+/* Tabs of Réglages: always in reach. */
+.settings-tabs {
   position: sticky;
   top: 3.6rem;
   z-index: 4;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin: 0 0 1rem;
-  padding: 0.4rem 0;
-  background: var(--bg);
-  max-width: var(--content);
+  width: fit-content;
+  max-width: min(100%, var(--content));
+  margin: 0 0 1.25rem;
 }
 
-.section-nav a {
-  padding: 0.3rem 0.8rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 0.85rem;
-  text-decoration: none;
+.settings-tabs .seg {
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
 
-.section-nav a:hover {
-  border-color: var(--border-strong);
+/* A tab outside the form: its block right under the tabs. */
+.settings-form:not(:has(> fieldset:not([hidden]))) ~ .panel {
+  margin-top: 0;
 }
 
-.settings-form fieldset {
-  scroll-margin-top: 7rem;
+.seg-inline {
+  align-self: flex-start;
+}
+
+/* A few choices: all of them in sight, even on a phone. */
+@media (max-width: 720px) {
+  .seg-inline {
+    flex-wrap: wrap;
+    border-radius: 22px;
+  }
+
+  .seg-inline .icon,
+  .seg-inline svg {
+    display: none;
+  }
+}
+
+.appearance .field {
+  margin-top: 1rem;
 }
 
 .save-bar {
@@ -3611,8 +3806,8 @@ fieldset > p {
   }
 
   /* Just under the top bar, whatever its height (simulation strip…). */
-  .section-nav {
-    top: var(--topbar-h, 3rem);
+  .settings-tabs {
+    top: calc(var(--topbar-h, 3rem) + 0.4rem);
   }
 }
 
@@ -3683,6 +3878,10 @@ fieldset > p {
 /* Page titles: same width as the content under them. */
 .page-head {
   max-width: var(--content);
+}
+
+.page-head-wide {
+  max-width: none;
 }
 
 .settings-form {
@@ -4037,7 +4236,8 @@ fieldset > p {
 
 .mine-filters-right {
   display: flex;
-  flex-wrap: nowrap;
+  /* Tablets: the lists go to the next line, they pushed the whole page sideways. */
+  flex-wrap: wrap;
   gap: 0.5rem;
   flex: 0 1 auto;
   justify-content: flex-end;
@@ -4667,12 +4867,6 @@ textarea:focus {
   border-radius: 999px;
 }
 
-/* Settings sections: chips floating on the scene (no solid strip behind them). */
-.section-nav {
-  background: none;
-}
-
-.section-nav a,
 .totals > * {
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
@@ -4886,7 +5080,6 @@ input[type='checkbox']:disabled {
   }
 
   body:not(.logged-out) .topbar-foot {
-    justify-content: space-between;
     margin-left: 0;
     margin-top: -0.25rem;
   }
@@ -4900,6 +5093,7 @@ input[type='checkbox']:disabled {
     display: inline-grid;
     place-items: center;
     align-self: flex-end;
+    margin-left: auto;
     width: 34px;
     height: 34px;
     padding: 0;
@@ -4963,20 +5157,21 @@ input[type='checkbox']:disabled {
 
   body.nav-folded:not(.logged-out) .nav-fold {
     align-self: center;
+    margin-left: 0;
   }
 
   body.nav-folded .nav-fold svg {
     transform: rotate(180deg);
   }
 
-  /* No top bar any more: settings sections stick to the top of the window. */
-  body:not(.logged-out) .section-nav {
+  /* No top bar any more: the tabs of Réglages stick to the top of the window. */
+  body:not(.logged-out) .settings-tabs {
     top: 0.75rem;
   }
 }
 
-@media (min-width: 641px) and (prefers-color-scheme: dark) {
-  body:not(.logged-out) .nav a[aria-current] {
+@media (min-width: 641px) {
+  :root[data-theme='dark'] body:not(.logged-out) .nav a[aria-current] {
     background: rgba(255, 255, 255, 0.1);
   }
 }
@@ -5240,11 +5435,9 @@ body.nav-folded .nav-badge {
   --series-2: #f47230;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --series-1: #338ced;
-    --series-2: #e76624;
-  }
+:root[data-theme='dark'] {
+  --series-1: #338ced;
+  --series-2: #e76624;
 }
 
 .chart {

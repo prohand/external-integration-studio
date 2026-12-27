@@ -161,7 +161,7 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
       const failed = fake.release.conclusion !== 'success';
       // A run failing before the bump (release.failBeforeBump) pushes nothing.
       if (!(failed && fake.release.failBeforeBump)) {
-        fake.commitTo(full, body.ref, { 'gladys-assistant-integration.json': `${JSON.stringify(manifest, null, 2)}\n` }, `chore(release): ${version}`);
+        (repo.tags ??= {})[`v${version}`] = fake.commitTo(full, body.ref, { 'gladys-assistant-integration.json': `${JSON.stringify(manifest, null, 2)}\n` }, `chore(release): ${version}`);
         fake.lastReleaseVersion = version;
       }
       fake.addRun(full, {
@@ -725,6 +725,11 @@ export async function startFakeGitHub({ login = 'alice', ownerType = 'User', isT
       };
       repo.pulls.push(pr);
       return { status: 201, body: pr };
+    }
+    // One commit, by tag (v1.1.0).
+    if ((m = /^\/commits\/([^/]+)$/.exec(rest)) && method === 'GET' && repo.tags?.[decodeURIComponent(m[1])]) {
+      const tagged = repo.tags[decodeURIComponent(m[1])];
+      return { body: { sha: tagged, commit: { message: commits.get(tagged)?.message ?? '' } } };
     }
     if ((m = /^\/commits\/([^/]+)\/check-runs$/.exec(rest)) && method === 'GET') {
       return { body: { check_runs: repo.checkRuns?.[m[1]] ?? [] } };

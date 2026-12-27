@@ -24,8 +24,8 @@ const MAX_ACTIVITY = 60;
 export const MAX_FIX_REQUESTS = 3;
 export const MAX_RESUMES = 3;
 const MAX_CONFLICT_REQUESTS = 3;
-// Conflicts still there this long after the request, and no run of Claude seen: it will not come.
-const CONFLICT_WAIT_MS = 60 * 60_000;
+// Nothing new this long after a request (conflict, failed CI), and no run of Claude seen: it will not come.
+const ANSWER_WAIT_MS = 60 * 60_000;
 // claude.yml runs on every comment of the repository: without « @claude », its job is skipped
 // at once. These runs say nothing of Claude's work.
 const RUNS_PER_PAGE = 20;
@@ -39,6 +39,25 @@ const LIMIT_WAIT_MS = 5 * 3600_000;
 // automatic end, more than the 20 s of the open page).
 export const DISPATCH_RETRY_MS = 4 * 60_000;
 const STOPPED = { failure: msg('échec'), cancelled: msg('annulé'), timed_out: msg('délai dépassé') };
+
+/** Branches of Claude, the most likely first: those of issue `issueNumber`, then the newest (date in the name, else the name). */
+export function sortClaudeBranches(names, issueNumber) {
+  const own = (n) => Number(Boolean(issueNumber) && n.startsWith(`claude/issue-${issueNumber}-`));
+  const stamp = (n) => (/(20\d{6})[-_T]?(\d{4,6})?/.exec(n) ?? []).slice(1).map((d) => d ?? '').join('');
+  return [...names].sort((a, b) => own(b) - own(a) || stamp(b).localeCompare(stamp(a)) || b.localeCompare(a));
+}
+
+/** Identity of one try of a workflow run: « Re-run » on GitHub keeps its id. */
+export const runKey = (run) => (run.run_attempt > 1 ? `${run.id}:${run.run_attempt}` : run.id);
+
+/**
+ * The fix asked for a failed CI will not come: Claude ran since and pushed nothing (same
+ * commit), or never ran. `memo`: { fixAskedFor, fixAskedAt } of the request.
+ */
+export function fixGivenUp(memo, sha, run) {
+  if (memo.fixAskedFor !== sha || !memo.fixAskedAt) return false;
+  return String(run?.created_at ?? '') > memo.fixAskedAt || Date.now() - Date.parse(memo.fixAskedAt) > ANSWER_WAIT_MS;
+}
 
 // --- parsing helpers (pure, tested) ---------------------------------------------------
 
@@ -92,6 +111,7 @@ function runView(run, jobs = []) {
   if (!run) return null;
   return {
     id: run.id,
+    key: runKey(run),
     status: run.status,
     conclusion: run.conclusion ?? null,
     startedAt: run.run_started_at ?? run.created_at,
@@ -194,7 +214,7 @@ export async function devSnapshot(gh, integ, memo = {}, known = {}) {
   let branch = pr?.head?.ref ?? snap.plan?.branch ?? null;
   if (!branch) {
     const branches = await gh.get(`${repo}/branches?per_page=100`);
-    branch = branches.map((b) => b.name).filter((n) => n.startsWith('claude/')).sort().at(-1) ?? null;
+    branch = sortClaudeBranches(branches.map((b) => b.name).filter((n) => n.startsWith('claude/')), integ.issueNumber)[0] ?? null;
   }
   snap.branch = branch;
   if (pr) {
@@ -320,16 +340,17 @@ function excerpt(body) {
 /** Jobs of a workflow run; those of a finished run never change: read once. */
 async function jobsOf(gh, repo, run, memo) {
   memo.jobs ??= new Map();
-  if (memo.jobs.has(run.id)) return memo.jobs.get(run.id);
+  const key = runKey(run);
+  if (memo.jobs.has(key)) return memo.jobs.get(key);
   const live = memo.liveJobs;
-  if (run.status !== 'completed' && live?.id === run.id && Date.now() - live.at < LIVE_JOBS_MS) return live.jobs;
+  if (run.status !== 'completed' && live?.key === key && Date.now() - live.at < LIVE_JOBS_MS) return live.jobs;
   const jobs = (await gh.get(`${repo}/actions/runs/${run.id}/jobs`)).jobs ?? [];
   if (run.status === 'completed') {
-    memo.jobs.set(run.id, jobs);
-    if (memo.liveJobs?.id === run.id) delete memo.liveJobs;
+    memo.jobs.set(key, jobs);
+    if (memo.liveJobs?.key === key) delete memo.liveJobs;
     if (memo.jobs.size > 20) memo.jobs.delete(memo.jobs.keys().next().value);
   } else {
-    memo.liveJobs = { id: run.id, at: Date.now(), jobs };
+    memo.liveJobs = { key, at: Date.now(), jobs };
   }
   return jobs;
 }
@@ -418,7 +439,7 @@ export async function solveConflict(integ, { number, sha, memo, run, lang, ask }
   const asks = memo.conflictAsks ?? 0;
   if (memo.conflictAskedFor === sha) {
     // Claude ran since and pushed nothing, or never ran.
-    const over = String(run?.created_at ?? '') > memo.conflictAskedAt || Date.now() - Date.parse(memo.conflictAskedAt) > CONFLICT_WAIT_MS;
+    const over = String(run?.created_at ?? '') > memo.conflictAskedAt || Date.now() - Date.parse(memo.conflictAskedAt) > ANSWER_WAIT_MS;
     return { outcome: over ? 'conflict' : 'conflict-asked', memo: {} };
   }
   if (asks >= MAX_CONFLICT_REQUESTS) return { outcome: 'conflict', memo: {} };

@@ -868,12 +868,23 @@ export function changelogNotes(text, version) {
   let start = version ? find(new RegExp(`^##\\s+\\[?v?${esc}\\]?(\\s|$)`)) : -1;
   if (start < 0) start = find(/^##\s+\[?unreleased\]?/i);
   if (start < 0) return [];
-  const out = [];
+  // Whole bullets first: a long one goes on over the next (indented) lines.
+  const bullets = [];
+  let open = false;
   for (const line of lines.slice(start + 1)) {
     if (/^##\s/.test(line)) break;
     const bullet = /^\s{0,2}[-*]\s+(.+)$/.exec(line);
-    if (!bullet) continue;
-    const clean = bullet[1]
+    if (bullet) bullets.push(bullet[1]);
+    else if (open && /^\s{2,}\S/.test(line) && !/^\s*(?:[-*]|\d+\.)\s/.test(line)) bullets.push(`${bullets.pop()} ${line.trim()}`);
+    else {
+      open = false;
+      continue;
+    }
+    open = true;
+  }
+  const out = [];
+  for (const bullet of bullets) {
+    const clean = bullet
       .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
       .replace(/\s+/g, ' ')
       .trim();
@@ -958,7 +969,7 @@ function newReleasesMessage(items) {
   const versions = [...new Set(items.map((i) => i.release?.version))];
   const n = items.length;
   const reserved =
-    posts.length === 1
+    posts.length === 1 && announced.length === n
       ? ` (réservée${n > 1 ? 's' : ''} au [n° ${posts[0].postNumber}](${posts[0].url}))`
       : '';
   const install = `Pour ${n > 1 ? 'les ' : 'l’'}installer : dans Gladys, **Intégrations** → store des intégrations externes`;

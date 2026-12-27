@@ -586,6 +586,8 @@ export function registerAuthRoutes(
     async ({ auth: a, params, body, client }) => {
       notDisabled();
       const user = auth.mustFind(params.id);
+      // Its session would be closed before the temporary password is read.
+      if (user.id === a.user.id) throw new ApiError(409, msg('Votre propre mot de passe se change dans « Mon compte ».'));
       const generated = !body?.password;
       const password = generated ? tempPassword(user.username) : String(body.password);
       await auth.setPassword(user.id, password, { temporary: true });

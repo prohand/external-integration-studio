@@ -244,6 +244,9 @@ export class ClaudeTokenGenerator {
     );
     child.on('exit', () => {
       job.child = null;
+    });
+    // « close », not « exit »: everything it wrote has been read.
+    child.on('close', () => {
       // A token printed last, with nothing after it.
       const last = job.state === 'checking' ? findToken(`${job.output}\n`) : null;
       if (last) {
@@ -272,8 +275,10 @@ export class ClaudeTokenGenerator {
       child.on('error', (err) =>
         reject(new Error(err.code === 'ENOENT' ? msg('Commande « {command} » introuvable.', { command: file }) : err.message)),
       );
-      child.on('exit', (code) => {
+      child.on('exit', () => {
         job.child = null;
+      });
+      child.on('close', (code) => {
         if (code === 0) resolve();
         else if (job.state === 'installing') {
           const out = tail(output);

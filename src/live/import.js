@@ -267,7 +267,20 @@ const TRACKING_PAGES = 10;
  * the one already there is found whatever its language.
  * @param {import('../github.js').GitHub} gh
  */
-export async function trackingIssue(gh, owner, repoName, { createIssue = true, lang = 'fr' } = {}) {
+export function trackingIssue(gh, owner, repoName, { createIssue = true, lang = 'fr' } = {}) {
+  if (!createIssue) return findOrCreateIssue(gh, owner, repoName, { createIssue, lang });
+  // Asked twice at the same time (« Brancher Claude » while the page is read): one issue.
+  const key = `${owner}/${repoName}`.toLowerCase();
+  const asked = creatingIssues.get(key);
+  if (asked) return asked;
+  const creating = findOrCreateIssue(gh, owner, repoName, { createIssue, lang }).finally(() => creatingIssues.delete(key));
+  creatingIssues.set(key, creating);
+  return creating;
+}
+
+const creatingIssues = new Map(); // "owner/repo" -> promise of its tracking issue
+
+async function findOrCreateIssue(gh, owner, repoName, { createIssue, lang }) {
   const repoPath = `/repos/${owner}/${repoName}`;
   // Every page (issues and pull requests mixed, oldest first: the tracking issue is
   // among the first ones). A list that cannot be read is never taken for « none »:

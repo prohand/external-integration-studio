@@ -2,16 +2,20 @@
 // Settings page.
 // -----------------------------------------------------------------------------
 
-import { api, ask, downloadFile, errorBox, field, formatDate, guardLeave, h, loading, navId, notify, notifyError, pageHead, setView, statTiles } from '../ui.js';
+import { api, ask, downloadFile, errorBox, field, formatDate, guardLeave, h, hasUnsaved, loading, navId, notify, notifyError, pageHead, replaceAddress, scrollHint, setView, skeleton, statTiles } from '../ui.js';
 import { authDisabled, claudeGenerator, claudeTester, isAdmin, withPassword } from '../auth.js';
 import { forumAccount } from '../forum-account.js';
 import { pushSection } from '../push.js';
 import { renderChecks, state } from './shared.js';
-import { hm, num, quotaRow, takeQuotaScroll } from './quota.js';
+import { hm, num, quotaRow } from './quota.js';
+import { appearancePanel } from '../appearance.js';
 import { closeStream } from './dev.js';
 import { locale, t, tn, tParts, ts } from '../i18n.js';
 
 // --- settings ------------------------------------------------------------------------------
+
+/** Tabs with something to save. */
+const FORM_TABS = new Set(['jetons', 'depots', 'claude', 'auto', 'forum', 'alertes']);
 
 function secretField(label, name, isSet, hint, values) {
   const kept = isSet ? t('Réglé : laissez vide pour le garder') : t('Non réglé');
@@ -114,7 +118,7 @@ function tokenCheckBox() {
   };
   return h(
     'section',
-    { class: 'panel panel-wide' },
+    { class: 'panel panel-wide', id: 'reglages-test' },
     h('h2', {}, t('Tester le jeton GitHub commun')),
     h('p', { class: 'muted small' }, t('Chaque droit est essayé sur un de vos dépôts avec une requête invalide : rien n’est modifié.')),
     h('button', { class: 'button', type: 'button', onclick: run }, t('Tester le jeton GitHub commun')),
@@ -249,7 +253,7 @@ export async function showSettings() {
   const nav = navId();
   closeStream();
   guardLeave(null); // drawn again after a save: nothing left to save
-  setView(pageHead({ title: t('Réglages communs') }), loading());
+  setView(pageHead({ title: t('Réglages communs') }), skeleton('form'));
   let settings;
   try {
     // The status too: its GitHub calls and quotas change all the time (read at login otherwise).
@@ -295,6 +299,7 @@ export async function showSettings() {
     saveText.textContent = n ? tn(n, '{n} réglage modifié : pensez à enregistrer', '{n} réglages modifiés : pensez à enregistrer') : t('Aucune modification');
     saveBar.classList.toggle('is-dirty', n > 0);
     saveButton.disabled = !n;
+    showSaveBar();
   };
 
   const onSubmit = async (e) => {
@@ -315,14 +320,17 @@ export async function showSettings() {
       saveButton.disabled = false;
     }
   };
-  const sections = [
-    ['reglages-jetons', t('Jetons communs')],
-    ['reglages-depots', t('Nouveaux dépôts')],
-    ['reglages-claude', 'Claude'],
-    ['reglages-auto', t('Automatisation')],
-    ['reglages-forum', t('Forum')],
-    ['reglages-alertes', t('Alertes')],
-    ...(admin ? [['reglages-sauvegardes', t('Sauvegardes')]] : []),
+  // [key in the address, label, blocks shown]
+  const tabs = [
+    ['jetons', t('Jetons communs'), ['reglages-jetons', 'reglages-test']],
+    ['depots', t('Nouveaux dépôts'), ['reglages-depots']],
+    ['claude', 'Claude', ['reglages-claude']],
+    ['auto', t('Automatisation'), ['reglages-auto']],
+    ['forum', t('Forum'), ['reglages-forum']],
+    ['alertes', t('Alertes'), ['reglages-alertes']],
+    ...(s.githubTokenSet || s.githubQuota || s.githubCalls?.length ? [['quotas', t('Quotas GitHub'), ['reglages-quotas']]] : []),
+    ...(admin ? [['sauvegardes', t('Sauvegardes'), ['reglages-sauvegardes']]] : []),
+    ['affichage', t('Affichage'), ['reglages-affichage']],
   ];
   const alertResult = h('div');
   const testAlert = async (e) => {
@@ -337,12 +345,30 @@ export async function showSettings() {
     }
     button.disabled = false;
   };
-  const summary = h(
-    'nav',
-    { class: 'section-nav', 'aria-label': t('Sections des réglages') },
-    sections.map(([id, label]) =>
-      h('a', { href: `#/reglages`, onclick: (e) => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, label)),
-  );
+  // One tab at a time; the save bar counts the changes of all of them.
+  let current = null;
+  const start = h('div', { class: 'tabs-start' });
+  const tabButtons = tabs.map(([key, label]) =>
+    h('button', { class: 'seg-item', type: 'button', dataset: { settingsTab: key }, onclick: () => select(key, true) }, label));
+  const tabBar = h('div', { class: 'settings-tabs' },
+    h('div', { class: 'seg', role: 'group', 'aria-label': t('Sections des réglages') }, tabButtons));
+  const showSaveBar = () => { saveBar.hidden = !FORM_TABS.has(current) && !Object.keys(values).length; };
+  const select = (key, clicked = false) => {
+    current = tabs.some(([k]) => k === key) ? key : tabs[0][0];
+    for (const [k, , ids] of tabs) {
+      for (const id of ids) {
+        const block = document.getElementById(id);
+        if (block) block.hidden = k !== current;
+      }
+    }
+    for (const b of tabButtons) b.setAttribute('aria-pressed', String(b.dataset.settingsTab === current));
+    showSaveBar();
+    // Phones: the tabs scroll sideways, the chosen one in sight.
+    scrollHint(tabBar.firstChild);
+    if (!clicked) return;
+    replaceAddress(current === tabs[0][0] ? '#/reglages' : `#/reglages/${current}`);
+    if (start.getBoundingClientRect().top < 0) start.scrollIntoView({ block: 'start' });
+  };
 
   setView(
     pageHead({
@@ -371,16 +397,15 @@ export async function showSettings() {
         ? {
             label: t('Sauvegarde'),
             value: !s.backup.keep ? t('Désactivée') : s.backup.error ? t('En échec') : s.backup.lastAt ? shortDateTime(s.backup.lastAt) : t('Pas encore faite'),
-            hint: !s.backup.keep ? 'BACKUP_KEEP=0' : s.backup.error ? ts(s.backup.error) : t('{n} gardées', { n: s.backup.keep }),
+            hint: !s.backup.keep ? 'BACKUP_KEEP=0' : s.backup.error ? ts(s.backup.error) : tn(s.backup.keep, '{n} gardée', '{n} gardées'),
             tone: s.backup.error ? 'warn' : s.backup.keep && s.backup.lastAt ? 'ok' : undefined,
           }
         : null,
       { label: t('Cache des sources'), value: `${s.cacheMinutes} min`, hint: 'tracker, store, forum' },
       { label: t('Version'), value: s.version },
     ]),
-    s.githubTokenSet || s.githubQuota || s.githubCalls?.length ? githubPanel(s) : null,
-    summary,
-    tokenCheckBox(),
+    start,
+    tabBar,
     admin ? null : h('div', { class: 'alert alert-info' }, t('Lecture seule : seuls les administrateurs modifient les réglages et les jetons.')),
     h(
       'form',
@@ -422,7 +447,7 @@ export async function showSettings() {
                 ? h('div', { class: 'alert alert-error' }, t('Le jeton enregistré ({hint}) n’a pas le format d’un jeton Claude (sk-ant-oat01-…) : remplacez-le.', { hint: settings.claudeTokenHint }))
                 : null,
               admin && settings.claudeTokenSet ? claudeTester({ target: 'shared' }) : null,
-              admin ? claudeGenerator({ target: 'shared', onDone: () => nav === navId() && showSettings() }) : null,
+              admin ? claudeGenerator({ target: 'shared', onDone: () => nav === navId() && !hasUnsaved() && showSettings() }) : null,
             ]
           : h('p', { class: 'alert alert-info small' },
               tParts('Pas de jeton Claude commun : les conditions d’Anthropic ne permettent pas de partager un abonnement entre plusieurs personnes. Chacun met le jeton de son propre abonnement dans {link}. Un dépôt qui a encore un ancien jeton commun : « Jeton Claude » dans Mes intégrations le remplace par le vôtre.', {
@@ -481,7 +506,7 @@ export async function showSettings() {
             value: settings.claudeMaxTurns ?? '',
             placeholder: '100',
             oninput: (e) => {
-              values.claudeMaxTurns = e.target.value;
+              setValue('claudeMaxTurns', e.target.value);
             },
           }),
           { hint: t('Pour ménager les limites de l’abonnement.') },
@@ -576,8 +601,17 @@ export async function showSettings() {
       message,
       saveBar,
     ),
+    tokenCheckBox(),
+    s.githubTokenSet || s.githubQuota || s.githubCalls?.length ? githubPanel(s) : null,
     admin ? backupsPanel(nav) : null,
+    appearancePanel(),
   );
-  // Opened from the panel of the menu (« Tout voir »): straight to the quotas.
-  if (takeQuotaScroll()) document.getElementById('reglages-quotas')?.scrollIntoView({ block: 'start' });
+  // A value the browser refuses (number of turns…) in a tab not shown: that tab.
+  document.querySelector('.settings-form')?.addEventListener('invalid', (e) => {
+    const block = e.target.closest('fieldset')?.id;
+    const tab = tabs.find(([, , ids]) => ids.includes(block));
+    if (tab && tab[0] !== current) select(tab[0], true);
+  }, true);
+  // #/reglages/quotas…: that tab (kept after a save too).
+  select(/^#\/reglages\/([\w-]+)/.exec(location.hash)?.[1]);
 }

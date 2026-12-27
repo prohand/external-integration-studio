@@ -91,6 +91,17 @@ export default {
   'Envoi…': 'Sending…',
   'Alerte d’essai envoyée : vérifiez qu’elle est bien arrivée.': 'Test alert sent: check that it arrived.',
   'Sections des réglages': 'Settings sections',
+
+  // --- appearance.js ---
+  Affichage: 'Display',
+  'Pour ce navigateur seulement, appliqué tout de suite.': 'For this browser only, applied right away.',
+  'Thème': 'Theme',
+  'Comme l’appareil': 'Same as the device',
+  Clair: 'Light',
+  Sombre: 'Dark',
+  Langue: 'Language',
+  'Passer au thème clair': 'Switch to the light theme',
+  'Passer au thème sombre': 'Switch to the dark theme',
   'Valables pour toute l’appli et tous les comptes. Seuls les administrateurs les modifient.':
     'Valid for the whole app and every account. Only administrators change them.',
   'Vos réglages à vous (mot de passe, double authentification, jeton Claude, compte du forum) sont dans {link}.':

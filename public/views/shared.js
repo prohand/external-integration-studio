@@ -4,7 +4,7 @@
 // -----------------------------------------------------------------------------
 
 import { locale, t, ts } from '../i18n.js';
-import { extLink, h } from '../ui.js';
+import { extLink, h, navId, notify } from '../ui.js';
 
 export const state = {
   status: null,
@@ -227,4 +227,13 @@ export function renderChecks(checks) {
       ),
     ),
   );
+}
+
+/** Imported and never published: nothing is merged nor published by itself until someone says so (as autoPublishMode on the server). */
+export const waitsForConsent = (integ) => Boolean(integ.imported && !integ.release && !integ.autoPublish);
+
+/** A launch or a batch just started: its page, or a notice with a link when another page was opened meanwhile. */
+export function openLaunched(nav, hash, title) {
+  if (nav === navId()) location.hash = hash;
+  else notify(t('Lancement démarré.'), { title, tone: 'ok', action: { label: t('Voir le suivi'), onclick: () => { location.hash = hash; } } });
 }

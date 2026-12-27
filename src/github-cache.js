@@ -60,7 +60,9 @@ export function parseCacheFile(buf) {
 }
 
 export class GithubCache {
-  constructor(dataDir) {
+  /** `keep(key)`: the answers of a client not seen since the start are still worth keeping (its person exists). */
+  constructor(dataDir, { keep = () => true } = {}) {
+    this.keep = keep;
     this.dir = dataDir || null;
     this.file = dataDir ? join(dataDir, GITHUB_CACHE_FILE) : null;
     this.saved = this.#read(); // key -> { token, entries }, until restored
@@ -103,11 +105,15 @@ export class GithubCache {
     try {
       handle = await open(tmp, 'w', 0o600);
       await handle.write(MAGIC);
-      for (const [key, client] of clients) {
-        const token = tokenFingerprint(client.token);
+      // A person not seen since the restart: their answers stay in the file as they are.
+      const waiting = [...this.saved].filter(([key]) => this.keep(key)).map(([key, { token, entries }]) => ({ key, token, entries }));
+      const seen = clients.map(([key, client]) => {
         client.etags.dirty = false;
+        return { key, token: tokenFingerprint(client.token), entries: client.etags.dump() };
+      });
+      for (const { key, token, entries } of [...seen, ...waiting]) {
         let chunk = [];
-        for (const [url, etag, data] of client.etags.dump()) {
+        for (const [url, etag, data] of entries) {
           const meta = Buffer.from(JSON.stringify({ k: key, t: token, u: url, e: etag }), 'utf8');
           chunk.push(u32(meta.length), meta, u32(data.length), data);
           if (chunk.length >= 400) {

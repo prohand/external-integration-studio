@@ -298,12 +298,21 @@ export function installLaunches(app) {
   /** Starts the planned batches whose time has come. Returns their ids. */
   async function startDueBatches(now = Date.now()) {
     const due = (db.read().batches ?? []).filter((b) => b.status === 'scheduled' && Date.parse(b.startAt) <= now && !heldByDryRun(b));
+    const started = [];
     for (const batch of due) {
-      await patchBatch(batch.id, { status: 'running', startedAt: new Date().toISOString() });
+      // Checked again while writing: « Lancer maintenant » twice, the timer or « Annuler » at the same time.
+      const mine = await db.update((s) => {
+        const target = (s.batches ?? []).find((b) => b.id === batch.id);
+        if (target?.status !== 'scheduled') return false;
+        Object.assign(target, { status: 'running', startedAt: new Date().toISOString() });
+        return true;
+      });
+      if (!mine) continue;
+      started.push(batch.id);
       log.info(msg('Lot {id} : heure de démarrage atteinte, lancements', { id: batch.id }));
       runBatch(batch.id).catch((err) => log.error(msg('Lot {id} interrompu', { id: batch.id }), { error: err.message }));
     }
-    return due.map((b) => b.id);
+    return started;
   }
 
   function watchSchedule() {

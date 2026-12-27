@@ -8,7 +8,7 @@
 import { isFromRepo } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { FEATURE_SECTIONS } from '../launch/texts.js';
-import { MAX_FIX_REQUESTS, MAX_RESUMES, MISS_MS, afterStop, claudeRunsOf, claudeStop, mergePull, mergeState, pullsPath, solveConflict } from './dev.js';
+import { MAX_FIX_REQUESTS, MAX_RESUMES, MISS_MS, afterStop, claudeRunsOf, claudeStop, fixGivenUp, mergePull, mergeState, pullsPath, runKey, solveConflict, sortClaudeBranches } from './dev.js';
 
 export const MANIFEST = 'gladys-assistant-integration.json';
 
@@ -87,12 +87,18 @@ export function manifestFeatures(text) {
 const claudePulls = (pulls, integ) =>
   (Array.isArray(pulls) ? pulls : []).filter((p) => String(p.head?.ref ?? '').startsWith('claude/') && isFromRepo(p, integ.owner, integ.repoName));
 
+/** A branch Claude made for another issue (« Demander à Claude » in « Issues et PR »): not the work of the request. */
+const otherIssue = (branch, integ) => {
+  const issue = /^claude\/issue-(\d+)-/.exec(branch ?? '')?.[1];
+  return Boolean(issue && integ.issueNumber && Number(issue) !== integ.issueNumber);
+};
+
 /**
  * Claude's work not yet on the default branch: its open pull request, else its
  * newest `claude/` branch ahead of the default branch without any pull request
  * (claude-code-action pushes the branch and only gives a « Create PR » link).
- * Null when there is none. `since` (ISO date): only the pull requests opened after it (an older
- * one, left open on purpose, is not the work of a later request).
+ * Null when there is none. `since` (ISO date): only the work done after it, for the tracking issue
+ * (older pull requests and branches, left on purpose, are not the work of a later request).
  * @param {import('../github.js').GitHub} gh
  */
 export async function claudeWork(gh, integ, known, since = '') {
@@ -101,19 +107,23 @@ export async function claudeWork(gh, integ, known, since = '') {
   // `known`: the pull requests just read by the caller (not asked twice).
   const pulls = known ?? (await gh.get(pullsPath(integ)));
   const list = claudePulls(pulls, integ);
-  const open = list.find((p) => p.state === 'open' && (!since || p.created_at > since));
+  const open = list.find((p) => p.state === 'open' && (!since || (p.created_at > since && !otherIssue(p.head.ref, integ))));
   if (open) return { kind: 'pr', branch: open.head.ref, pr: { number: open.number, url: open.html_url, draft: Boolean(open.draft) } };
   const used = new Set(list.map((p) => p.head?.ref));
   const branches = await gh.get(`${repo}/branches?per_page=100`).catch(() => []);
-  const candidates = (Array.isArray(branches) ? branches : [])
-    .map((b) => b.name)
-    .filter((n) => typeof n === 'string' && n.startsWith('claude/') && !used.has(n))
-    .sort()
-    .reverse();
+  const candidates = sortClaudeBranches(
+    (Array.isArray(branches) ? branches : [])
+      .map((b) => b.name)
+      .filter((n) => typeof n === 'string' && n.startsWith('claude/') && !used.has(n) && !(since && otherIssue(n, integ))),
+    integ.issueNumber,
+  );
   for (const branch of candidates.slice(0, 3)) {
     const cmp = await gh
       .get(`${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}`)
       .catch((err) => (err.status === 404 ? null : Promise.reject(err)));
+    // Nothing pushed on it since the request: an older work, abandoned.
+    const newest = (cmp?.commits ?? []).map((c) => c.commit?.committer?.date ?? c.commit?.author?.date ?? '').sort().at(-1);
+    if (since && newest && Date.parse(newest) < Date.parse(since)) continue;
     if (cmp && (cmp.ahead_by ?? cmp.commits?.length ?? 0) > 0) {
       return { kind: 'branch', branch, pr: null, commits: cmp.ahead_by ?? cmp.commits.length };
     }
@@ -223,7 +233,9 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
   if (!featuresPending(integ)) return done('already-published');
   const repo = `/repos/${integ.owner}/${integ.repoName}`;
 
-  const runs = await claudeRunsOf(gh, integ).catch(() => []);
+  // Not read (GitHub down, limit): thrown, tried again later. Taken for « no run », the work of
+  // Claude would be merged before its end.
+  const runs = await claudeRunsOf(gh, integ);
   const run = runs[0];
   if (run && run.status !== 'completed') return done('claude-working');
 
@@ -231,7 +243,7 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
   const stop = run && String(run.created_at ?? '') > since ? await claudeStop(gh, integ, run, stopMemo(integ.id)) : null;
   if (stop) {
     const resumes = memo.resumes ?? 0;
-    if (memo.resumedRun === run.id) return done('claude-working');
+    if (memo.resumedRun === runKey(run)) return done('claude-working');
     const next = afterStop(stop, resumes, MAX_RESUMES);
     if (next === 'stopped') return done('claude-stopped');
     if (next === 'wait') return done('claude-limit', { limitResetAt: stop.resetAt ?? null });
@@ -246,12 +258,12 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
       ),
       open?.kind === 'pr' ? { on: open.pr.number } : undefined,
     );
-    return done('claude-resumed', { resumedRun: run.id, resumes: resumes + 1 });
+    return done('claude-resumed', { resumedRun: runKey(run), resumes: resumes + 1 });
   }
 
   // Merged since the request: the new version is published (once per pull request).
   const pulls = await gh.get(pullsPath(integ));
-  const mergedPr = claudePulls(pulls, integ).find((p) => p.merged_at && p.merged_at > since);
+  const mergedPr = claudePulls(pulls, integ).find((p) => p.merged_at && p.merged_at > since && !otherIssue(p.head.ref, integ));
   if (mergedPr) {
     if (memo.publishedFor === mergedPr.number) return done(integ.publish?.status === 'error' ? 'publish-error' : 'publishing');
     await actions.startPublication(integ);
@@ -293,14 +305,17 @@ export async function finishFeatures(gh, integ, { merge, publishing, actions, la
   if (ci.status !== 'completed') return done('ci-running');
   if (!GREEN.includes(ci.conclusion)) {
     const asks = memo.fixAsks ?? 0;
-    if (memo.fixAskedFor === sha || asks >= MAX_FIX_REQUESTS) return done('ci-failed');
+    if (memo.fixAskedFor === sha || asks >= MAX_FIX_REQUESTS) {
+      return done('ci-failed', { fixOver: asks >= MAX_FIX_REQUESTS || fixGivenUp(memo, sha, run) });
+    }
+    const fixAskedAt = new Date().toISOString();
     await actions.askClaude(
       integ,
       `${inLang(lang, 'La CI échoue sur la pull request #{number} ({url}).', { number: work.pr.number, url: ci.html_url })} ` +
         inLang(lang, 'Corrige le problème sur la même branche, relance npm test, npm run lint et npm run format:check, puis pousse.'),
       { on: work.pr.number }, // on the pull request: the fix goes on its branch, not a new one
     );
-    return done('fix-asked', { fixAskedFor: sha, fixAsks: asks + 1 });
+    return done('fix-asked', { fixAskedFor: sha, fixAskedAt, fixAsks: asks + 1, fixOver: false });
   }
   if (!merge) return done('wait-merge');
   if (!state.known) return done('ci-running'); // GitHub is still computing whether it can be merged: next pass

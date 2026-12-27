@@ -7,12 +7,12 @@
 import { STORE_CATEGORIES } from '../categories.js';
 import { Cache } from '../cache.js';
 import { claudeSubscriptions } from '../claude-subscriptions.js';
-import { RESERVE_CALLS, callsLastHour } from '../github.js';
+import { GitHub, RESERVE_CALLS, callsLastHour } from '../github.js';
 import { RELEVANT, fetchServiceStatus } from '../sources/services.js';
 import { checkToken } from '../github-check.js';
 import { KEYWORDS_MIN_GLADYS } from '../launch/files.js';
 import { OPTIONS, STEPS } from '../launch/steps.js';
-import { DEFAULT_SETTINGS, publicSettings, saveSettings } from '../settings.js';
+import { DEFAULT_SETTINGS, publicSettings, saveSettings, validateSettingsUpdate } from '../settings.js';
 import { parseReferenceRepo } from '../launch/reference.js';
 import { ApiError } from '../web.js';
 import { msg } from '../i18n.js';
@@ -135,10 +135,14 @@ export function installSettings(app) {
     if (body?.target === 'shared') return checkToken(github, { owner: db.state.settings.owner || null });
     return checkToken(ghFor(who.user.id), { owner: ownerSettingFor(who.user.id) || null });
   });
-  /** The reference repository must be readable with the GitHub token. */
-  async function checkReference(fullName, userId) {
-    if (!githubTokenFor(userId)) return;
-    const { status } = await ghFor(userId).request('GET', `/repos/${fullName}`, { allow: [404] }).catch((err) => {
+  /** The reference repository must be readable with the GitHub token (`sharedToken`: the shared one being saved with it). */
+  async function checkReference(fullName, userId, sharedToken) {
+    const fresh = sharedToken && githubSource(userId) !== 'personal';
+    if (!fresh && !githubTokenFor(userId)) return;
+    const gh = fresh
+      ? new GitHub({ apiUrl: config.githubApiUrl, token: sharedToken, timeoutMs: config.httpTimeoutMs, etags: false, onlyGladys: true, allowRepos: [`${config.template.owner}/${config.template.repo}`] })
+      : ghFor(userId);
+    const { status } = await gh.request('GET', `/repos/${fullName}`, { allow: [404] }).catch((err) => {
       throw new ApiError(400, msg('Dépôt de référence {repo} : {error}', { repo: fullName, error: err.message }));
     });
     if (status === 404) {
@@ -154,7 +158,7 @@ export function installSettings(app) {
         throw new ApiError(400, msg('Plus de jeton Claude commun : chaque personne met le sien dans « Mon compte → Claude » (un abonnement Claude ne se partage pas).'));
       }
       const wanted = body?.referenceRepo === undefined ? '' : parseReferenceRepo(body.referenceRepo);
-      if (wanted) await checkReference(wanted, a.user.id);
+      if (wanted) await checkReference(wanted, a.user.id, validateSettingsUpdate(body).secrets.githubToken);
       const result = await saveSettings(db, body ?? {});
       forgetGithub();
       const audited = { githubToken: msg('Jeton GitHub'), claudeToken: msg('Jeton Claude'), alertUrl: msg('Adresse des alertes'), alertToken: msg('Jeton des alertes') };

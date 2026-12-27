@@ -41,11 +41,12 @@ export function installAutopilot(app) {
     },
     // « ci-failed » is also said while Claude fixes it: an alert only once the app has given up.
     onOutcome: (integ, outcome) => {
-      const asks = db.state.integrations.find((i) => i.id === integ.id)?.autopilot?.fixAsks ?? 0;
-      return alertOutcome(integ, outcome === 'ci-failed' && asks < MAX_FIX_REQUESTS ? '' : outcome);
+      const { fixAsks = 0, fixOver } = db.state.integrations.find((i) => i.id === integ.id)?.autopilot ?? {};
+      return alertOutcome(integ, outcome === 'ci-failed' && !fixOver && fixAsks < MAX_FIX_REQUESTS ? '' : outcome);
     },
     featuresEligible: (integ) =>
       Boolean(integ.release) && featuresPending(integ) && !runner.active.has(integ.id) && !publisher.active.has(integ.id),
+    busy: (integ) => runner.active.has(integ.id) || publisher.active.has(integ.id),
     ownRepo,
   });
 

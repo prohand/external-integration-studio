@@ -20,7 +20,7 @@
 import { withSource } from '../github.js';
 import { inLang, msg } from '../i18n.js';
 import { log } from '../log.js';
-import { MAX_FIX_REQUESTS, MAX_RESUMES, afterStop, claudeRunsOf, devSnapshot, ensureBranchCi, mergePull, mergeState, solveConflict } from './dev.js';
+import { MAX_FIX_REQUESTS, MAX_RESUMES, afterStop, claudeRunsOf, devSnapshot, ensureBranchCi, fixGivenUp, mergePull, mergeState, solveConflict } from './dev.js';
 import { dependabotRepos } from './inbox.js';
 
 export const AUTOPILOT_POLL_MS = 5 * 60_000;
@@ -45,10 +45,11 @@ export class AutoPilot {
    * @param {(integ) => boolean | null | Promise<boolean | null>} [o.ownRepo] - the repository belongs to
    *   the target account: true; imported from another account: false, nothing automatic there;
    *   not known yet: null, looked at again at the next pass
+   * @param {(integ) => boolean} [o.busy] - a launch or a publication is running
    * @param {object} o.actions - { openPr(integ, snap), askClaude(integ, text, { on }), startPublication(integ),
    *   finishFeatures(integ), cleanBranches(integ) }
    */
-  constructor({ db, ghFor, mode, eligible, actions, onOutcome, featuresEligible = () => false, ownRepo = () => true, intervalMs = AUTOPILOT_POLL_MS, searchDelayMs = SEARCH_DELAY_MS }) {
+  constructor({ db, ghFor, mode, eligible, actions, onOutcome, featuresEligible = () => false, ownRepo = () => true, busy = () => false, intervalMs = AUTOPILOT_POLL_MS, searchDelayMs = SEARCH_DELAY_MS }) {
     this.searchDelayMs = searchDelayMs;
     this.onOutcome = onOutcome; // (integ, outcome): after each check of an integration not published yet (alerts)
     this.db = db;
@@ -57,6 +58,7 @@ export class AutoPilot {
     this.eligible = eligible;
     this.featuresEligible = featuresEligible;
     this.ownRepo = ownRepo;
+    this.busy = busy;
     this.actions = actions;
     this.intervalMs = intervalMs;
     this.memo = new Map(); // id -> memory of devSnapshot / ensureBranchCi
@@ -84,7 +86,13 @@ export class AutoPilot {
       const list = [];
       for (const integ of this.db.state.integrations) {
         // Few GitHub calls left: wait for the reset (what a person clicks goes first).
-        if (integ.simulate || !integ.repoCreated || this.mode(integ) === 'off' || !this.ghFor(integ).token || this.ghFor(integ).lowQuota?.()) continue;
+        if (integ.simulate || !integ.repoCreated) continue;
+        if (this.mode(integ) === 'off') {
+          // By hand: « will be merged when green… » said by an earlier pass is not true any more.
+          if (integ.autopilot?.last) notes.set(integ.id, false);
+          continue;
+        }
+        if (!this.ghFor(integ).token || this.ghFor(integ).lowQuota?.()) continue;
         const own = await Promise.resolve(this.ownRepo(integ)).catch(() => null);
         if (own) list.push({ id: integ.id, owner: integ.owner, repoName: integ.repoName, launchedBy: integ.launchedBy, mode: this.mode(integ) });
         // « will be merged when green… » said before the repository was left to its owner.
@@ -104,7 +112,8 @@ export class AutoPilot {
             // Only the repositories where the search found a pull request of Dependabot
             // (every repository when the search failed).
             const found = dependabot.get(this.ghFor(integ));
-            if (!found || found.has(`${integ.owner}/${integ.repoName}`.toLowerCase())) await this.mergeDependabot(integ);
+            // (Launch or publication running: nothing is merged under it.)
+            if (!this.busy(integ) && (!found || found.has(`${integ.owner}/${integ.repoName}`.toLowerCase()))) await this.mergeDependabot(integ);
             integ = this.current(listed.id);
             if (!integ) continue;
           }
@@ -182,7 +191,7 @@ export class AutoPilot {
     const stop = snap.claudeRun?.stop;
     if (stop) {
       const resumes = pilot.resumes ?? 0;
-      if (pilot.resumedRun === snap.claudeRun.id) return 'claude-resume-sent';
+      if (pilot.resumedRun === snap.claudeRun.key) return 'claude-resume-sent';
       const next = afterStop(stop, resumes, MAX_RESUMES);
       if (next === 'stopped') return 'claude-stopped';
       if (next === 'wait') {
@@ -209,7 +218,7 @@ export class AutoPilot {
         ),
         snap.pr?.state === 'open' ? { on: snap.pr.number } : undefined,
       );
-      await this.save(integ.id, { ...pilot, resumedRun: snap.claudeRun.id, resumes: resumes + 1 });
+      await this.save(integ.id, { ...pilot, resumedRun: snap.claudeRun.key, resumes: resumes + 1 });
       log.info(msg('{repo} : Claude relancé automatiquement ({why}, {n}/{max})', { repo, why, n: resumes + 1, max: MAX_RESUMES }));
       return 'claude-resumed';
     }
@@ -262,7 +271,12 @@ export class AutoPilot {
 
     // Failed CI: Claude is asked to fix it, once per commit, a few times at most.
     const asks = pilot.fixAsks ?? 0;
-    if (pilot.fixAskedFor === snap.ci.headSha || asks >= MAX_FIX_REQUESTS) return 'ci-failed';
+    if (pilot.fixAskedFor === snap.ci.headSha || asks >= MAX_FIX_REQUESTS) {
+      // Claude ran and pushed nothing, or never came: nothing more happens by itself, a person is told.
+      if (!pilot.fixOver && fixGivenUp(pilot, snap.ci.headSha, claudeRuns[0])) await this.save(integ.id, { ...pilot, fixOver: true });
+      return 'ci-failed';
+    }
+    const fixAskedAt = new Date().toISOString();
     const lang = this.githubLang();
     const failures = (snap.ci.failures ?? []).map((f) => `${f.job}${f.step ? ` → ${f.step}` : ''}`).join(lang === 'en' ? '; ' : ' ; ');
     const where = { number: snap.pr.number, url: snap.ci.url ?? inLang(lang, 'voir les Actions'), failures };
@@ -272,7 +286,7 @@ export class AutoPilot {
         inLang(lang, 'Corrige le problème sur la même branche, relance npm test, npm run lint et npm run format:check, puis pousse.'),
       { on: snap.pr.number }, // on the pull request: the fix goes on its branch, not a new one
     );
-    await this.save(integ.id, { ...pilot, fixAskedFor: snap.ci.headSha, fixAsks: asks + 1 });
+    await this.save(integ.id, { ...pilot, fixAskedFor: snap.ci.headSha, fixAskedAt, fixAsks: asks + 1, fixOver: false });
     log.info(msg('{repo} : CI en échec, correction demandée à Claude ({n}/{max})', { repo, n: asks + 1, max: MAX_FIX_REQUESTS }));
     return 'fix-asked';
   }

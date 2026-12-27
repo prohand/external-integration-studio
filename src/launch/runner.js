@@ -77,6 +77,7 @@ export class Runner {
     this.field = field;
     this.label = label;
     this.active = new Map(); // id -> promise
+    this.lines = new Map(); // id -> { step, lines }: journal of the step running (saved once it is over)
     this.decorate = (view) => view; // adds the other runner's summary
     this.busy = () => null; // the other runner: a message when it is running for this integration
     this.onChange = null; // replaces publish() when set
@@ -98,6 +99,8 @@ export class Runner {
         title: s.title,
         essential: Boolean(s.essential),
         ...integ[this.field][s.id],
+        // Running: its lines so far (a page opened or reloaded meanwhile shows them).
+        ...(this.lines.get(integ.id)?.step === s.id ? { log: this.lines.get(integ.id).lines.slice(-MAX_LOG_LINES) } : {}),
       })),
     };
   }
@@ -165,6 +168,7 @@ export class Runner {
       .catch((err) => log.error(this.#interrupted(id), { error: err.message }))
       .finally(() => {
         this.active.delete(id);
+        this.lines.delete(id);
         try {
           this.publish(id);
         } catch {
@@ -211,6 +215,7 @@ export class Runner {
       }
 
       const lines = [];
+      this.lines.set(id, { step: step.id, lines });
       const addLine = (message, level = 'info') => {
         const entry = { t: new Date().toISOString(), level, message: redact(String(message)) };
         lines.push(entry);
@@ -255,6 +260,7 @@ export class Runner {
           finishedAt: new Date().toISOString(),
         };
       });
+      this.lines.delete(id);
       this.publish(id);
       if (outcome.status === 'error') return;
     }

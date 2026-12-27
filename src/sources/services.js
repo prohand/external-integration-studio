@@ -29,14 +29,17 @@ export async function fetchServiceStatus(baseUrl, patterns, { timeoutMs } = {}) 
   const components = data.components.filter(used).map((c) => ({ name: c.name, status: c.status }));
   const touching = (list) => (list ?? []).filter(used).map((c) => c.name);
   const open = [
-    ...(data.incidents ?? []).filter((i) => i.status !== 'resolved' && i.status !== 'postmortem'),
-    ...(data.scheduled_maintenances ?? []).filter((m) => m.status === 'in_progress'),
+    ...(data.incidents ?? []).filter((i) => i.status !== 'resolved' && i.status !== 'postmortem').map((i) => [i, 'incident']),
+    ...(data.scheduled_maintenances ?? []).filter((m) => m.status === 'in_progress').map((m) => [m, 'under_maintenance']),
   ];
-  const incidents = open
-    .map((i) => ({ name: i.name, impact: i.impact, status: i.status, url: i.shortlink ?? `${baseUrl}`, updatedAt: i.updated_at, components: touching(i.components) }))
-    .filter((i) => i.components.length);
   const statuses = components.map((c) => c.status);
-  if (incidents.length) statuses.push('incident');
+  const incidents = open
+    .map(([i, level]) => ({ level, name: i.name, impact: i.impact, status: i.status, url: i.shortlink ?? `${baseUrl}`, updatedAt: i.updated_at, components: touching(i.components) }))
+    .filter((i) => i.components.length)
+    .map(({ level: raised, ...incident }) => {
+      statuses.push(raised); // a planned maintenance is not an incident
+      return incident;
+    });
   const level = ORDER.find((s) => statuses.includes(s)) ?? 'operational';
   return { level, url: data.page?.url ?? baseUrl, components, incidents };
 }

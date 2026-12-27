@@ -3,7 +3,7 @@
 // recovery code), first setup, "Mon compte" and "Utilisateurs" pages.
 // -----------------------------------------------------------------------------
 
-import { api, ask, copyText, errorBox, field, formatDate, h, icon, leaveOk, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, statTiles } from './ui.js';
+import { api, ask, copyText, errorBox, field, formatDate, h, icon, leaveOk, loading, navId, notify, pageHead, setAuthView, setLoggedOutHandler, setView, skeleton, statTiles } from './ui.js';
 import { qrSvg } from './qr.js';
 import { locale, t, tn, tParts, ts } from './i18n.js';
 import { forumAccount } from './forum-account.js';
@@ -938,10 +938,15 @@ function githubSection(account, refresh) {
     'aria-label': t('Jeton GitHub personnel'),
   });
   const owner = h('input', { type: 'text', value: account.githubOwner, spellcheck: 'false', placeholder: t('Vide = le compte du jeton (ou le compte commun)') });
+  // The page is drawn again after a save: what is typed in the other field is saved with it.
   const save = async (body) => {
     message.replaceChildren();
+    const typed = {
+      ...(token.value.trim() ? { token: token.value.trim() } : {}),
+      ...(owner.value.trim() !== (account.githubOwner ?? '') ? { owner: owner.value.trim() } : {}),
+    };
     try {
-      await api('account/github', { method: 'PUT', body });
+      await api('account/github', { method: 'PUT', body: { ...typed, ...body } });
       refresh();
     } catch (err) {
       message.replaceChildren(errorBox(err.message));
@@ -1111,7 +1116,7 @@ export async function showAccount() {
   }
   const head = pageHead({ title: t('Mon compte'), intro: t('Vos réglages à vous : sécurité, jetons GitHub et Claude, compte du forum et sessions.') });
   const nav = navId();
-  setView(head, loading());
+  setView(head, skeleton('form'));
   let account;
   try {
     account = await api('account');
@@ -1158,28 +1163,28 @@ export async function showUsers(notice) {
   if (!isAdmin()) return setView(pageHead({ title: t('Utilisateurs') }), errorBox(t('Réservé aux administrateurs.')));
   const head = pageHead({ title: t('Utilisateurs'), intro: t('Comptes, rôles, règles de sécurité et journal des actions sensibles.') });
   const nav = navId();
-  setView(head, loading());
+  setView(head, skeleton('form'));
   let data;
   let audit;
   try {
     [data, audit] = await Promise.all([api('users'), api('users/audit')]);
   } catch (err) {
-    return nav === navId() ? setView(head, errorBox(err.message)) : undefined;
+    return nav === navId() ? setView(head, notice ? h('div', { class: 'notice' }, notice) : null, errorBox(err.message)) : undefined;
   }
   if (nav !== navId()) return undefined; // another page opened meanwhile
   const me = currentUser();
   const message = h('div', { class: 'notice' }, notice ?? null);
+  const redraw = (note) => (nav === navId() ? showUsers(note) : undefined);
   // The page is redrawn after each change: the notice goes into the new one.
   const showTempPassword = (username, password) => {
     // Another page opened meanwhile: shown only once, so in a notice that stays.
     if (nav !== navId()) return notify(`${t('Mot de passe temporaire de {username} :', { username })} ${password}`, { tone: 'warn', sticky: true });
-    return showUsers(
+    return redraw(
       h('div', { class: 'alert alert-ok' },
         `${t('Mot de passe temporaire de {username} :', { username })} `, h('code', { class: 'secret' }, password),
         h('div', { class: 'small' }, t('Transmettez-le par un canal sûr. Il devra être changé à la première connexion. Il ne sera plus affiché.'))),
     );
   };
-  const redraw = (note) => (nav === navId() ? showUsers(note) : undefined);
   // `undo`: refused, the field goes back to what the server has.
   const act = async (fn, after, undo) => {
     message.replaceChildren();
@@ -1238,7 +1243,8 @@ export async function showUsers(notice) {
       { class: 'menu' },
       h('summary', { class: 'button small' }, t('Actions')),
       h('div', { class: 'menu-items' },
-        h('button', { type: 'button', onclick: async () => {
+        // Its own password: in « Mon compte » (a reset closes the session before the new one is read).
+        self ? null : h('button', { type: 'button', onclick: async () => {
           if (await ask(t('Réinitialiser le mot de passe de {username} ? Un mot de passe temporaire sera généré.', { username: u.username }), { ok: t('Réinitialiser') })) {
             act(() => api(`users/${u.id}/password`, { method: 'POST', body: {} }), (r) => showTempPassword(u.username, r.password));
           }
